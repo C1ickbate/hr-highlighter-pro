@@ -87,7 +87,7 @@ html[data-theme="dark"] .rule:not(.collapsed) .rule-header {
 /* 8. Мгновенные подсказки для кнопок-значков нижней панели
       (название сверху, под ним — что делают ЛКМ / ПКМ) */
 .grouped-bar .bar-icon-btn[data-tip]:hover::after,
-.grouped-bar .bar-icon-btn[data-tip]:focus-visible::after {
+.grouped-bar .bar-icon-btn[data-tip]:not(.services-on):not(.excel-on):not(.hub-on):not(.find-on):focus-visible::after {
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 12px);

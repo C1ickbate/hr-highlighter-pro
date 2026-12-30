@@ -738,7 +738,7 @@ function hrSanitizeLogText(s) {
     .replace(/key=[A-Za-z0-9_\-]{12,}/gi, 'key=***')
     .replace(/bot\d+:[A-Za-z0-9_\-]{15,}/gi, 'bot***:***')
     .replace(/Bearer\s+[A-Za-z0-9._\-]{12,}/gi, 'Bearer ***')
-    .replace(/\+?\d[\d\s\-()]{9,}\d/g, '***');
+    .replace(/(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}\b|\+\d{10,15}\b/g, '***');
 }
 function appendHrErrorLog(level, message) {
   const now = new Date();
@@ -4295,7 +4295,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const hasRemaining = sheetDispatchQueue.length > 0;
     chrome.storage.local.set({
       persistedDispatchQueue: hasRemaining ? sheetDispatchQueue : [],
-      persistedDispatchStats: dispatchStats
+      persistedDispatchStats: dispatchStats,
+      persistedDispatchConcurrency: Number(sheetDispatchConcurrency) || 1,
+      persistedDispatchWindows: Number(sheetDispatchWindows) || 1,
+      persistedDispatchSavedAt: Date.now()
     });
     broadcastPipelineState({
       dispatching: false,
@@ -4339,10 +4342,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse(pipelineState);
     };
     if (!sheetDispatchQueue.length) {
-      chrome.storage.local.get(['persistedDispatchQueue', 'persistedDispatchStats'], (res) => {
+      chrome.storage.local.get(['persistedDispatchQueue', 'persistedDispatchStats', 'persistedDispatchConcurrency', 'persistedDispatchWindows'], (res) => {
         if (Array.isArray(res.persistedDispatchQueue) && res.persistedDispatchQueue.length) {
           sheetDispatchQueue = res.persistedDispatchQueue;
           if (res.persistedDispatchStats) dispatchStats = res.persistedDispatchStats;
+          if (!message.concurrency && Number(res.persistedDispatchConcurrency) > 0) {
+            sheetDispatchConcurrency = Math.max(1, Math.min(15, Number(res.persistedDispatchConcurrency)));
+          }
+          if (!message.windows && Number(res.persistedDispatchWindows) > 0) {
+            sheetDispatchWindows = Math.max(1, Math.min(5, Number(res.persistedDispatchWindows)));
+          }
         }
         proceedResume();
       });
@@ -5438,19 +5447,31 @@ function hrCheckStalledRun() {
     hrStallNotifiedForSig = '';
     return;
   }
-  chrome.storage.local.get(['highlightRules'], (res) => {
+  chrome.storage.local.get(['highlightRules', 'activeParsePipeline'], (res) => {
     void chrome.runtime.lastError;
-    const rules = Array.isArray(res && res.highlightRules) ? res.highlightRules : [];
+    const rules = (Array.isArray(res && res.highlightRules) ? res.highlightRules : []).filter(r => r && r.isActive !== false);
     const maxIntervalSec = rules.reduce((m, r) => Math.max(m, Number(r && r.rateLimit) || 0), 0);
     const thresholdMs = Math.max(3 * 60 * 1000, maxIntervalSec * 2 * 1000);
     if (Date.now() - hrLastRunProgressAt >= thresholdMs && hrStallNotifiedForSig !== sig) {
       hrStallNotifiedForSig = sig;
       const what = activeDispatch ? 'Автоотправка' : 'Парсинг';
+      let meta = undefined;
+      if (activeDispatch) {
+        const waiterTabId = Number(Object.keys(landingWaiters)[0]) || 0;
+        if (waiterTabId > 0) {
+          const w = landingWaiters[waiterTabId] || {};
+          meta = { tabId: waiterTabId, windowId: w.landingWindowId || null };
+        }
+      } else if (res && res.activeParsePipeline && res.activeParsePipeline.tabId) {
+        meta = { tabId: res.activeParsePipeline.tabId, windowId: res.activeParsePipeline.windowId || null };
+      }
       recordNotificationEvent(
         'Прогон, возможно, завис',
         `${what} не продвигается больше ${Math.round(thresholdMs / 60000)} мин. Проверьте открытую вкладку.`,
         'warn',
-        true
+        true,
+        null,
+        meta
       );
     }
   });

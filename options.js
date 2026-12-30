@@ -500,7 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (notifClearBtn) {
     notifClearBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      chrome.storage.local.set({ notificationHistory: [], notificationUnread: 0, notificationUnreadErr: false }, () => {
+      chrome.storage.local.set({ notificationHistory: [], hrErrorLog: [], notificationUnread: 0, notificationUnreadErr: false }, () => {
         renderNotifList([]);
         paintNotifDot(0, false);
       });
@@ -631,6 +631,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (suppressSearchScrollClose) return;
       const ae = document.activeElement;
       if (ae && ae.closest && ae.closest('.landing-export-row.open, .landing-search-row.open')) return;
+      if (document.querySelector('#hr-drawer-popover.open:hover')) return;
       closeAllLandingPopovers();
       setLastRowOpen(document.getElementById('table-last-row'), document.getElementById('table-last-btn'), false);
     });
@@ -1487,6 +1488,15 @@ function attachClearButton(inputEl, onClear) {
 }
 
 let pendingUndoDelete = null;
+function cancelPendingUndoDelete() {
+  if (pendingUndoDelete && pendingUndoDelete.timer) {
+    clearTimeout(pendingUndoDelete.timer);
+  }
+  pendingUndoDelete = null;
+  const toast = document.getElementById('undo-delete-toast');
+  if (toast) toast.hidden = true;
+}
+
 function showUndoDeleteToast(ruleName, onUndo) {
   const toast = document.getElementById('undo-delete-toast');
   const txtEl = document.getElementById('undo-delete-text');
@@ -3400,6 +3410,9 @@ function initTableUI() {
     syncStatusEl.textContent = msg || '';
     const toneCls = tone === 'ok' ? ' tone-ok' : (tone === 'err' ? ' tone-err' : (tone === 'warn' ? ' tone-warn' : ''));
     syncStatusEl.className = 'service-status-line' + toneCls;
+    if (tone === 'err' && msg) {
+      try { chrome.runtime.sendMessage({ action: 'appendErrorLog', level: 'ОШИБКА', message: 'Облако: ' + msg }, () => void chrome.runtime.lastError); } catch (_) {}
+    }
   }
   const dockBackupRow = document.getElementById('dock-backup-row');
   const backupPickerEl = document.getElementById('db-backup-picker');
@@ -3524,29 +3537,40 @@ function initTableUI() {
     const keys = ['highlightRules', 'landingGroups', 'archivedRules', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'];
     chrome.storage.local.get(keys, (data) => {
       const cntCheck = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
-      if (!confirm(`Сохранить резервную копию в Базу данных (${cntCheck} фильтров)? В истории хранятся до 10 последних сохранений.`)) {
-        return;
-      }
-      if (dockPushBtn) dockPushBtn.classList.add('is-busy');
-      openDockBackupRow();
-      showDbSyncStatus('Сохранение резервной копии в Базу данных…', '');
-      const now = new Date();
-      const p = n => String(n).padStart(2, '0');
-      const ts = `${p(now.getDate())}.${p(now.getMonth() + 1)}.${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
-      chrome.runtime.sendMessage({ action: 'syncBackupToSheet', backup: data, updatedAt: ts }, (resp) => {
-        if (dockPushBtn) dockPushBtn.classList.remove('is-busy');
-        if (chrome.runtime.lastError || !resp || !resp.success) {
-          showDbSyncStatus('Ошибка бэкапа: ' + ((resp && resp.error) || 'обновите скрипт Базы данных'), 'err');
-          return;
-        }
-        setBackupDirty(false);
-        const cnt = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
-        if (resp.unchanged) {
-          showDbSyncStatus(`Изменений нет — актуальная копия от ${resp.updatedAt || ts}`, 'ok');
-        } else {
-          showDbSyncStatus(`Сохранено в Базу (${cnt} фильтров) · ${resp.updatedAt || ts}`, 'ok');
-        }
-      });
+      const archCnt = Array.isArray(data.archivedRules) ? data.archivedRules.length : 0;
+      const archPart = archCnt > 0 ? `, в архиве: ${archCnt}` : '';
+      showHrChoiceMenu(
+        'Сохранить в Базу данных?',
+        `Фильтров: ${cntCheck}${archPart}. В истории хранятся до 10 последних сохранений.`,
+        [
+          {
+            label: 'Сохранить в облако',
+            desc: 'Записать текущие фильтры, архив и настройки в Google-таблицу.',
+            onSelect: () => {
+              if (dockPushBtn) dockPushBtn.classList.add('is-busy');
+              openDockBackupRow();
+              showDbSyncStatus('Сохранение резервной копии в Базу данных…', '');
+              const now = new Date();
+              const p = n => String(n).padStart(2, '0');
+              const ts = `${p(now.getDate())}.${p(now.getMonth() + 1)}.${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
+              chrome.runtime.sendMessage({ action: 'syncBackupToSheet', backup: data, updatedAt: ts }, (resp) => {
+                if (dockPushBtn) dockPushBtn.classList.remove('is-busy');
+                if (chrome.runtime.lastError || !resp || !resp.success) {
+                  showDbSyncStatus('Ошибка бэкапа: ' + ((resp && resp.error) || 'обновите скрипт Базы данных'), 'err');
+                  return;
+                }
+                setBackupDirty(false);
+                const cnt = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
+                if (resp.unchanged) {
+                  showDbSyncStatus(`Изменений нет — актуальная копия от ${resp.updatedAt || ts}`, 'ok');
+                } else {
+                  showDbSyncStatus(`Сохранено в Базу (${cnt} фильтров) · ${resp.updatedAt || ts}`, 'ok');
+                }
+              });
+            }
+          }
+        ]
+      );
     });
   };
 
@@ -5177,14 +5201,8 @@ function createGroupCaption(group) {
   if (groupSwitch) face.append(toggle, titleBtn, groupDistBtn, buildGroupMoreWrap(), groupSwitch, handle);
   else face.append(toggle, titleBtn, handle);
   cap.appendChild(face);
-  toggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setGroupCollapsed(cap, !cap.classList.contains('collapsed'));
-    layoutRulesMasonry();
-  });
-  toggle.addEventListener('dblclick', (e) => {
-    e.stopPropagation();
-    e.preventDefault();
+  let groupToggleTimer = null;
+  const toggleAllRulesInGroup = () => {
     const rulesInGroup = sectionRules(cap);
     if (!rulesInGroup.length) return;
     if (cap.classList.contains('collapsed')) setGroupCollapsed(cap, false);
@@ -5197,7 +5215,31 @@ function createGroupCaption(group) {
     });
     saveOptionsView();
     layoutRulesMasonry();
-  });
+  };
+  const bindGroupToggleClicks = (btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.detail >= 2) {
+        clearTimeout(groupToggleTimer);
+        groupToggleTimer = null;
+        return;
+      }
+      clearTimeout(groupToggleTimer);
+      groupToggleTimer = setTimeout(() => {
+        groupToggleTimer = null;
+        setGroupCollapsed(cap, !cap.classList.contains('collapsed'));
+        layoutRulesMasonry();
+      }, 180);
+    });
+    btn.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      clearTimeout(groupToggleTimer);
+      groupToggleTimer = null;
+      toggleAllRulesInGroup();
+    });
+  };
+  bindGroupToggleClicks(toggle);
   wireGroupDrag(cap);
   observeMasonryElement(cap);
   if (sink) return cap;
@@ -5207,12 +5249,9 @@ function createGroupCaption(group) {
   const editToggle = document.createElement('button');
   editToggle.type = 'button';
   editToggle.className = 'group-toggle';
-  editToggle.title = 'Свернуть или развернуть группу';
+  editToggle.title = 'Свернуть/Развернуть группу | Двойной клик — свернуть/развернуть все фильтры внутри';
   editToggle.innerHTML = GROUP_CHEVRON;
-  editToggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setGroupCollapsed(cap, !cap.classList.contains('collapsed'));
-  });
+  bindGroupToggleClicks(editToggle);
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'group-name-input';
@@ -6128,6 +6167,7 @@ function importUnifiedSettings(event) {
         menuItems
       );
     } catch (err) {
+      try { chrome.runtime.sendMessage({ action: 'appendErrorLog', level: 'ОШИБКА', message: 'Импорт JSON: ' + ((err && err.message) || err) }, () => void chrome.runtime.lastError); } catch (_) {}
       alert('❌ Ошибка чтения файла JSON: ' + err.message);
     }
   };
@@ -7467,7 +7507,7 @@ function syncHubResumeBanner() {
 
         head.addEventListener('click', (ev) => {
           if (ev.target.closest('.hr-drawer-card-actions')) return;
-          const willOpen = body.hidden;
+          const willOpen = Boolean(body.hidden);
           drawerListEl.querySelectorAll('.hr-drawer-card').forEach((c) => {
             c.classList.remove('is-open');
             const b = c.querySelector('.hr-drawer-card-body');
@@ -7476,12 +7516,23 @@ function syncHubResumeBanner() {
           body.hidden = !willOpen;
           card.classList.toggle('is-open', willOpen);
           if (willOpen) {
-            setTimeout(() => { card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 40);
+            setTimeout(() => {
+              const popCard = drawerEl && drawerEl.querySelector('.popover-card');
+              if (!popCard) return;
+              const cRect = card.getBoundingClientRect();
+              const pRect = popCard.getBoundingClientRect();
+              if (cRect.bottom > pRect.bottom - 8) {
+                popCard.scrollBy({ top: cRect.bottom - pRect.bottom + 12, behavior: 'smooth' });
+              } else if (cRect.top < pRect.top + 38) {
+                popCard.scrollBy({ top: cRect.top - (pRect.top + 38), behavior: 'smooth' });
+              }
+            }, 30);
           }
         });
 
         restoreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (mode === 'trash') cancelPendingUndoDelete();
 
           // 1. Элемент удалён из Архива -> возвращаем обратно в Архив
           if (isFromArchive) {
@@ -7618,6 +7669,7 @@ function syncHubResumeBanner() {
             label: 'Да, очистить корзину',
             desc: 'Удалить все сохранённые в корзине фильтры.',
             onSelect: () => {
+              cancelPendingUndoDelete();
               chrome.storage.local.set({ trashedRules: [] }, () => {
                 syncHrDrawerBadges();
                 renderDrawer('trash');

@@ -103,7 +103,10 @@
     if (!toast) return;
     var undo = document.getElementById('undo-delete-toast');
     var undoVisible = !!(undo && !undo.hidden);
-    toast.style.visibility = undoVisible ? 'hidden' : 'visible';
+    var anyPopoverOpen = !!document.querySelector(
+      '.landing-export-row.open, .landing-search-row.open, #dock-backup-row.open, #notif-popover-wrap.open, .hr-choice-backdrop'
+    );
+    toast.style.visibility = (undoVisible || anyPopoverOpen) ? 'hidden' : 'visible';
   }
 
   function renderUpdateToast(forceShow) {
@@ -233,10 +236,14 @@
     initVersionButton();
     renderUpdateToast(false);
 
-    var undoEl = document.getElementById('undo-delete-toast');
-    if (undoEl) {
-      new MutationObserver(syncUpdateToastVisibility).observe(undoEl, { attributes: true, attributeFilter: ['hidden'] });
-    }
+    new MutationObserver(function () {
+      syncUpdateToastVisibility();
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'class']
+    });
 
     // Когда options.js меняет title кнопки панели — снова превращаем в быструю подсказку
     new MutationObserver(function (list) {

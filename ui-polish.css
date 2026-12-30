@@ -723,7 +723,7 @@ html.options-panel .grouped-bar .bar-icon-btn {
   width: 100%;
 }
 .cities-wrap textarea.cities {
-  padding-right: 84px;
+  padding-right: 98px;
   max-height: 210px;
 }
 .cities-wrap.is-expanded textarea.cities {
@@ -732,7 +732,7 @@ html.options-panel .grouped-bar .bar-icon-btn {
 .cities-tools {
   position: absolute;
   top: 6px;
-  right: 8px;
+  right: 20px;
   display: inline-flex;
   align-items: center;
   gap: 4px;

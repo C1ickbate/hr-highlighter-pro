@@ -1,0 +1,176 @@
+/* HR Highlighter Pro — UI-доработки: подсказки нижней панели и подписи для экранных программ чтения.
+   Подключается после options.js. Логику расширения не меняет. */
+(function () {
+  'use strict';
+
+  var DOCK = '.grouped-bar .bar-icon-btn';
+
+  function textOf(n) {
+    return ((n && n.textContent) || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function parts(t) {
+    return String(t || '').split(/\s*\|\s*/).filter(Boolean);
+  }
+
+  // Кнопки нижней панели: title -> быстрая подсказка (data-tip) + aria-label
+  function convertDockTitle(el) {
+    if (!el.hasAttribute('title')) return;
+    var t = el.getAttribute('title');
+    if (!t) {
+      el.removeAttribute('title');
+      el.removeAttribute('data-tip');
+      return;
+    }
+    var p = parts(t);
+    el.setAttribute('data-tip', p.join('\n'));
+    el.setAttribute('aria-label', p[0] || t);
+    el.removeAttribute('title');
+  }
+
+  function convertAllDock() {
+    document.querySelectorAll(DOCK).forEach(convertDockTitle);
+  }
+
+  // Подпись для поля: title -> placeholder -> ближайший заголовок поля рядом
+  function guessFieldLabel(el) {
+    var t = el.getAttribute('title');
+    if (t) return parts(t)[0];
+    if (el.placeholder) return el.placeholder;
+    var n = el;
+    for (var i = 0; i < 4 && n && n !== document.body; i++, n = n.parentElement) {
+      var p = n.previousElementSibling;
+      var guard = 0;
+      while (p && guard++ < 3) {
+        var isLabelish = p.tagName === 'LABEL' || /(^|[\s-_])(field-label|label|caption|title|head)([\s-_]|$)/i.test(String(p.className || ''));
+        if (isLabelish && !p.querySelector('input,select,textarea,button')) {
+          var s = textOf(p);
+          if (s && s.length <= 60) return s;
+        }
+        p = p.previousElementSibling;
+      }
+    }
+    return '';
+  }
+
+  function fixA11y() {
+    // Кнопки только со значком
+    document.querySelectorAll('button:not([aria-label]), [role="button"]:not([aria-label])').forEach(function (b) {
+      if (textOf(b)) return;
+      var t = b.getAttribute('title') || b.getAttribute('data-tip');
+      if (!t) {
+        var img = b.querySelector('img[alt]');
+        if (img) t = img.getAttribute('alt');
+      }
+      if (t) b.setAttribute('aria-label', parts(t)[0]);
+    });
+    // Поля без подписи
+    document.querySelectorAll('input:not([type="hidden"]):not([type="file"]):not([aria-label]):not([aria-labelledby]), select:not([aria-label]):not([aria-labelledby]), textarea:not([aria-label]):not([aria-labelledby])').forEach(function (f) {
+      if ((f.labels && f.labels.length) || f.closest('label')) return;
+      var s = guessFieldLabel(f);
+      if (s) f.setAttribute('aria-label', s);
+    });
+  }
+
+  var timer = null;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      convertAllDock();
+      fixA11y();
+    }, 250);
+  }
+
+  function parseVer(v) {
+    return String(v || '').trim().replace(/^v/i, '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+  }
+
+  function isNewerVer(remoteVer, localVer) {
+    var a = parseVer(remoteVer);
+    var b = parseVer(localVer);
+    var len = Math.max(a.length, b.length);
+    for (var i = 0; i < len; i++) {
+      var x = a[i] || 0;
+      var y = b[i] || 0;
+      if (x > y) return true;
+      if (x < y) return false;
+    }
+    return false;
+  }
+
+  function renderUpdateBanner() {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local || !chrome.runtime || !chrome.runtime.getManifest) return;
+    chrome.storage.local.get(['availableUpdate', 'dismissedUpdateTag'], function (st) {
+      if (chrome.runtime.lastError) return;
+      var existing = document.getElementById('hr-update-banner');
+      var info = st && st.availableUpdate;
+      var localVer = chrome.runtime.getManifest().version || '0';
+      if (!info || !info.tag || !isNewerVer(info.tag, localVer) || st.dismissedUpdateTag === info.tag) {
+        if (existing) existing.remove();
+        return;
+      }
+      if (existing) return;
+      var scrollArea = document.querySelector('.content-scrollable');
+      if (!scrollArea || !scrollArea.parentNode) return;
+      var bar = document.createElement('div');
+      bar.id = 'hr-update-banner';
+      bar.className = 'hr-update-banner';
+      bar.setAttribute('role', 'status');
+
+      var txt = document.createElement('span');
+      txt.className = 'hr-update-banner-text';
+      txt.textContent = 'Доступно обновление ' + info.tag;
+
+      var actions = document.createElement('div');
+      actions.className = 'hr-update-banner-actions';
+
+      var link = document.createElement('a');
+      link.className = 'hr-update-banner-link';
+      link.href = info.url || 'https://github.com/C1ickbate/hr-highlighter-pro/releases/latest';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Скачать';
+
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'hr-update-banner-close';
+      close.setAttribute('aria-label', 'Скрыть уведомление об обновлении');
+      close.textContent = '×';
+      close.addEventListener('click', function () {
+        chrome.storage.local.set({ dismissedUpdateTag: info.tag }, function () {
+          void chrome.runtime.lastError;
+        });
+        bar.remove();
+      });
+
+      actions.appendChild(link);
+      actions.appendChild(close);
+      bar.appendChild(txt);
+      bar.appendChild(actions);
+      scrollArea.parentNode.insertBefore(bar, scrollArea);
+    });
+  }
+
+  function init() {
+    convertAllDock();
+    fixA11y();
+    renderUpdateBanner();
+
+    // Когда options.js меняет title кнопки панели — снова превращаем в быструю подсказку
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        var el = m.target;
+        if (el && el.matches && el.matches(DOCK)) convertDockTitle(el);
+      });
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['title'] });
+
+    // Новые карточки фильтров, окна и т.п. — подписываем после отрисовки
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

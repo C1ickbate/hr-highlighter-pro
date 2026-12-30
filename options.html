@@ -3016,14 +3016,14 @@ textarea:focus-visible,
   <div id="notif-popover-wrap" class="notif-popover-wrap">
     <div class="popover-card">
       <div class="popover-card-head">
+        <button type="button" id="notif-copy-log-btn" class="bar-icon-btn hub-head-left notif-copy-log-btn" title="Скопировать лог ошибок (без ключей и телефонов)" aria-label="Скопировать лог ошибок">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+        </button>
         <div class="notif-tabs-switch" role="tablist">
           <button type="button" id="notif-tab-events" class="notif-tab-btn active" role="tab">События</button>
           <button type="button" id="notif-tab-report" class="notif-tab-btn" role="tab">Отчёт прогонов</button>
           <button type="button" id="notif-tab-summary" class="notif-tab-btn" role="tab">Сводка</button>
         </div>
-        <button type="button" id="notif-copy-log-btn" class="bar-icon-btn hub-head-left notif-copy-log-btn" title="Скопировать лог ошибок (без ключей и телефонов)" aria-label="Скопировать лог ошибок">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-        </button>
         <button type="button" id="notif-clear-btn" class="bar-icon-btn notif-clear-btn hub-head-right" title="Очистить историю уведомлений">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
         </button>
@@ -3296,16 +3296,17 @@ textarea:focus-visible,
           <div id="landing-auto-note" class="parse-status-note" title="Двойной щелчок — скрыть"></div>
         </div>
 
-        <!-- Всплывающее окно Архива / Корзины фильтров -->
-        <div id="hr-drawer-popover" class="hr-drawer-popover" hidden>
-          <div class="hr-drawer-head">
-            <span id="hr-drawer-title" class="hr-drawer-title">Архив</span>
-            <div class="hr-drawer-head-actions">
-              <button type="button" id="hr-drawer-clear-btn" class="hr-drawer-clear-btn" hidden>Очистить корзину</button>
-              <button type="button" id="hr-drawer-close-btn" class="hr-drawer-close-btn" aria-label="Закрыть">×</button>
+        <!-- Мини-окно Архива / Корзины фильтров (в едином стиле с остальными окнами панели) -->
+        <div id="hr-drawer-popover" class="landing-export-row">
+          <div class="popover-card">
+            <div class="popover-card-head">
+              <span id="hr-drawer-title" class="popover-card-title">АРХИВ ФИЛЬТРОВ</span>
+              <button type="button" id="hr-drawer-clear-btn" class="bar-icon-btn notif-clear-btn hub-head-right" title="Очистить корзину" aria-label="Очистить корзину" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+              </button>
             </div>
+            <div id="hr-drawer-list" class="hr-drawer-list"></div>
           </div>
-          <div id="hr-drawer-list" class="hr-drawer-list"></div>
         </div>
 
         <!-- Нижний док-бар -->

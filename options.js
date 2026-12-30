@@ -7072,7 +7072,9 @@ function syncHubResumeBanner() {
   syncHrDrawerBadges();
 
   function closeHrDrawer() {
-    if (drawerEl) drawerEl.hidden = true;
+    if (drawerEl) drawerEl.classList.remove('open');
+    if (dockArchiveBtn) dockArchiveBtn.classList.remove('services-on');
+    if (dockTrashBtn) dockTrashBtn.classList.remove('services-on');
     activeDrawerMode = null;
   }
   window.__closeHrDrawer = closeHrDrawer;
@@ -7081,14 +7083,14 @@ function syncHubResumeBanner() {
     if (!e.target.closest('.hr-more-wrap')) {
       closeAllMoreTrays(null);
     }
-    if (!drawerEl || drawerEl.hidden) return;
+    if (!drawerEl || !drawerEl.classList.contains('open')) return;
     if (e.target.closest('#hr-drawer-popover') || e.target.closest('#dock-archive-btn') || e.target.closest('#dock-trash-btn')) return;
     closeHrDrawer();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeAllMoreTrays(null);
-      if (drawerEl && !drawerEl.hidden) closeHrDrawer();
+      if (drawerEl && drawerEl.classList.contains('open')) closeHrDrawer();
     }
   });
 
@@ -7172,7 +7174,9 @@ function syncHubResumeBanner() {
     closeAllLandingPopovers('drawer');
     activeDrawerMode = mode;
     const storageKey = mode === 'trash' ? 'trashedRules' : 'archivedRules';
-    drawerTitleEl.textContent = mode === 'trash' ? 'Корзина фильтров' : 'Архив фильтров';
+    drawerTitleEl.textContent = mode === 'trash' ? 'КОРЗИНА ФИЛЬТРОВ' : 'АРХИВ ФИЛЬТРОВ';
+    if (dockArchiveBtn) dockArchiveBtn.classList.toggle('services-on', mode === 'archive');
+    if (dockTrashBtn) dockTrashBtn.classList.toggle('services-on', mode === 'trash');
     if (drawerClearBtn) drawerClearBtn.hidden = mode !== 'trash';
 
     chrome.storage.local.get([storageKey], (res) => {
@@ -7181,7 +7185,7 @@ function syncHubResumeBanner() {
       drawerListEl.innerHTML = '';
       if (!items.length) {
         drawerListEl.innerHTML = `<div class="hr-drawer-empty">${mode === 'trash' ? 'Корзина пуста' : 'Архив пуст'}</div>`;
-        drawerEl.hidden = false;
+        drawerEl.classList.add('open');
         return;
       }
 
@@ -7396,14 +7400,14 @@ function syncHubResumeBanner() {
         card.appendChild(body);
         drawerListEl.appendChild(card);
       });
-      drawerEl.hidden = false;
+      drawerEl.classList.add('open');
     });
   }
 
   if (dockArchiveBtn) {
     dockArchiveBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'archive') {
+      if (drawerEl && drawerEl.classList.contains('open') && activeDrawerMode === 'archive') {
         closeHrDrawer();
         return;
       }
@@ -7413,7 +7417,7 @@ function syncHubResumeBanner() {
   if (dockTrashBtn) {
     dockTrashBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'trash') {
+      if (drawerEl && drawerEl.classList.contains('open') && activeDrawerMode === 'trash') {
         closeHrDrawer();
         return;
       }

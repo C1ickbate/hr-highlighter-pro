@@ -417,75 +417,11 @@ html.options-panel .grouped-bar .bar-icon-btn {
   display: none !important;
 }
 
-/* 14. Окно Архива / Корзины фильтров */
-.hr-drawer-popover {
-  position: fixed;
-  left: 50%;
-  bottom: 66px;
-  transform: translateX(-50%);
-  width: calc(100% - 24px);
-  max-width: 456px;
-  max-height: calc(100vh - 140px);
-  display: flex;
-  flex-direction: column;
-  background: var(--card-bg);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.28);
-  z-index: 42;
-  overflow: hidden;
-}
-.hr-drawer-popover[hidden] {
+/* 14. Окно Архива / Корзины фильтров (использует родные .landing-export-row и .popover-card) */
+#hr-drawer-popover .popover-card-head .bar-icon-btn[hidden] {
   display: none !important;
-}
-.hr-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.hr-drawer-title {
-  font-size: 13px;
-  font-weight: 700;
-}
-.hr-drawer-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.hr-drawer-clear-btn {
-  border: 1px solid rgba(220, 38, 38, 0.35);
-  background: var(--red-bg);
-  color: var(--red);
-  border-radius: 7px;
-  padding: 3px 8px;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.hr-drawer-clear-btn[hidden] {
-  display: none !important;
-}
-.hr-drawer-close-btn {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
-  padding: 0 4px;
-  cursor: pointer;
-}
-.hr-drawer-close-btn:hover {
-  color: var(--text);
 }
 .hr-drawer-list {
-  overflow-y: auto;
-  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -738,11 +674,20 @@ html.options-panel .grouped-bar .bar-icon-btn {
   outline-offset: 2px;
 }
 
-/* 16. Кнопка «Скопировать лог» в Центре уведомлений (левая колонка шапки) */
+/* 16. Кнопка «Скопировать лог» в Центре уведомлений (левая колонка шапки, строго 1-я строка) */
 .popover-card-head .notif-copy-log-btn {
   grid-column: 1;
+  grid-row: 1;
   justify-self: start;
   color: var(--muted);
+}
+.popover-card-head .notif-tabs-switch {
+  grid-column: 2;
+  grid-row: 1;
+}
+.popover-card-head .notif-clear-btn {
+  grid-column: 3;
+  grid-row: 1;
 }
 .notif-copy-log-btn.is-copied {
   color: var(--green);

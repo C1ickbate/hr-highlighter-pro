@@ -5233,7 +5233,7 @@ function hrEnsureUpdateAlarm() {
 async function hrCheckForUpdates(force) {
   try {
     const st = await new Promise((resolve) => {
-      chrome.storage.local.get(['updateCheckedAt', 'lastNotifiedUpdateTag'], (res) => {
+      chrome.storage.local.get(['updateCheckedAt', 'lastNotifiedUpdateTag', 'availableUpdate'], (res) => {
         void chrome.runtime.lastError;
         resolve(res || {});
       });
@@ -5267,7 +5267,10 @@ async function hrCheckForUpdates(force) {
         body,
         checkedAt: now
       };
-      chrome.storage.local.set({ availableUpdate: info, updateCheckedAt: now, dismissedUpdateTag: '' }, () => void chrome.runtime.lastError);
+      const prevTag = (st.availableUpdate && st.availableUpdate.tag) || '';
+      const updatePatch = { availableUpdate: info, updateCheckedAt: now };
+      if (prevTag !== tag) updatePatch.dismissedUpdateTag = '';
+      chrome.storage.local.set(updatePatch, () => void chrome.runtime.lastError);
 
       if (st.lastNotifiedUpdateTag !== tag && chrome.notifications && typeof chrome.notifications.create === 'function') {
         chrome.notifications.create(HR_UPDATE_NOTIF_ID, {
@@ -5302,7 +5305,8 @@ if (chrome.runtime && chrome.runtime.onMessage) {
         const seen = new Set();
         const targets = [];
         for (const r of rules) {
-          const raw = String(r.link || '').trim();
+          if (r.targetType === 'sheet') continue;
+          const raw = String(r.landingLink || r.link || '').trim();
           if (!raw || !/^https?:\/\//i.test(raw) || raw.includes('docs.google.com/spreadsheets') || raw.includes('script.google.com/macros')) continue;
           if (seen.has(raw)) continue;
           seen.add(raw);
@@ -5384,14 +5388,16 @@ let hrLastRunSig = '';
 let hrStallNotifiedForSig = '';
 
 function hrCheckStalledRun() {
-  const activeDispatch = !!pipelineState.dispatching && !pipelineState.dispatchPaused;
+  const activeDispatch = !!pipelineState.dispatching && !pipelineState.paused;
   const activeParse = !!pipelineState.parsing && !pipelineState.parsePaused;
   if (!activeDispatch && !activeParse) {
     hrLastRunSig = '';
     hrStallNotifiedForSig = '';
     return;
   }
-  const sig = `${activeDispatch ? 'd' : 'p'}:${pipelineState.done || 0}:${pipelineState.parsedCount || 0}:${(pipelineState.queue && pipelineState.queue.length) || 0}`;
+  const sig = activeDispatch
+    ? `d:${dispatchLandingDoneCount}:${sheetDispatchQueue.length}:${sheetDispatchActive}`
+    : `p:${parseScannedCount}:${parseExportedCount}:${parseSkippedCount}`;
   if (sig !== hrLastRunSig) {
     hrLastRunSig = sig;
     hrLastRunProgressAt = Date.now();
@@ -5401,7 +5407,7 @@ function hrCheckStalledRun() {
   chrome.storage.local.get(['highlightRules'], (res) => {
     void chrome.runtime.lastError;
     const rules = Array.isArray(res && res.highlightRules) ? res.highlightRules : [];
-    const maxIntervalSec = rules.reduce((m, r) => Math.max(m, Number(r && r.interval) || 0), 0);
+    const maxIntervalSec = rules.reduce((m, r) => Math.max(m, Number(r && r.rateLimit) || 0), 0);
     const thresholdMs = Math.max(3 * 60 * 1000, maxIntervalSec * 2 * 1000);
     if (Date.now() - hrLastRunProgressAt >= thresholdMs && hrStallNotifiedForSig !== sig) {
       hrStallNotifiedForSig = sig;

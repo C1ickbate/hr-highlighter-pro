@@ -1937,6 +1937,9 @@ function closeAllLandingPopovers(except) {
     if (tr) tr.classList.remove('open');
     if (tb) tb.classList.remove('excel-on');
   }
+  if (except !== 'drawer' && typeof window.__closeHrDrawer === 'function') {
+    window.__closeHrDrawer();
+  }
 }
 
 function setHubRowOpen(open) {
@@ -3362,6 +3365,7 @@ function initTableUI() {
               setBackupDirty(false);
               document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
               restoreOptions();
+              if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
               hideBackupPicker();
               showDbSyncStatus(`Загружено из Базы (${cnt} фильтров)${when}`, 'ok');
             });
@@ -4237,22 +4241,19 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   if (archBtn) {
     archBtn.addEventListener('click', () => {
       const id = div.dataset.ruleId;
+      const snapshot = serializeRuleElement(div);
+      if (!snapshot) return;
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      snapshot.archivedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      div.remove();
       saveOptions();
-      chrome.storage.local.get(['highlightRules', 'archivedRules'], (res) => {
-        const all = Array.isArray(res.highlightRules) ? res.highlightRules : [];
-        const target = all.find(r => r && r.id === id);
-        if (!target) return;
-        const now = new Date();
-        const pad = n => String(n).padStart(2, '0');
-        const archivedItem = Object.assign({}, target, {
-          archivedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
-        });
-        const nextRules = all.filter(r => r && r.id !== id);
-        const nextArchive = [archivedItem].concat((Array.isArray(res.archivedRules) ? res.archivedRules : []).filter(r => r && r.id !== id));
-        chrome.storage.local.set({ highlightRules: nextRules, archivedRules: nextArchive }, () => {
-          div.remove();
-          refreshAllMultiSelects();
-          saveOptionsView();
+      refreshAllMultiSelects();
+      saveOptionsView();
+      chrome.storage.local.get(['archivedRules'], (res) => {
+        const prev = Array.isArray(res && res.archivedRules) ? res.archivedRules : [];
+        const nextArchive = [snapshot].concat(prev.filter(r => r && r.id !== id));
+        chrome.storage.local.set({ archivedRules: nextArchive }, () => {
           if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
         });
       });
@@ -4267,22 +4268,19 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     const savedSend = id && sendCounts[id] != null ? sendCounts[id] : null;
     const savedParse = id && parseCounts[id] != null ? parseCounts[id] : null;
     const savedMode = id && landingLastMode[id] ? landingLastMode[id] : null;
-    let trashedSnapshot = null;
-    chrome.storage.local.get(['highlightRules', 'trashedRules'], (res) => {
-      const all = Array.isArray(res.highlightRules) ? res.highlightRules : [];
-      const found = id ? all.find(r => r && r.id === id) : null;
-      if (found) {
-        const now = new Date();
-        const pad = n => String(n).padStart(2, '0');
-        trashedSnapshot = Object.assign({}, found, {
-          deletedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
-        });
-        const nextTrash = [trashedSnapshot].concat((Array.isArray(res.trashedRules) ? res.trashedRules : []).filter(r => r && r.id !== id)).slice(0, 10);
+    const trashedSnapshot = serializeRuleElement(div);
+    if (trashedSnapshot) {
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      trashedSnapshot.deletedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      chrome.storage.local.get(['trashedRules'], (res) => {
+        const prev = Array.isArray(res && res.trashedRules) ? res.trashedRules : [];
+        const nextTrash = [trashedSnapshot].concat(prev.filter(r => r && r.id !== id)).slice(0, 10);
         chrome.storage.local.set({ trashedRules: nextTrash }, () => {
           if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
         });
-      }
-    });
+      });
+    }
     div.remove();
     setSendCount(id, null);
     setParseCount(id, null);
@@ -5061,6 +5059,64 @@ function insertRuleAfterGroupTail(rule, caption) {
   addRuleDOM(rule, last);
 }
 
+function serializeRuleElement(el) {
+  if (!el || !el.classList || !el.classList.contains('rule')) return null;
+  let currentGroupId = '';
+  let prev = el.previousElementSibling;
+  while (prev) {
+    if (prev.classList.contains('group-caption')) {
+      currentGroupId = prev.classList.contains('is-sink') ? '' : (prev.dataset.groupId || '');
+      break;
+    }
+    prev = prev.previousElementSibling;
+  }
+  const nameInput = el.querySelector('.rule-name');
+  const name = (nameInput && nameInput.value.trim()) || 'Без названия';
+  const activeEl = el.querySelector('.rule-active');
+  const isActive = activeEl ? !!activeEl.checked : true;
+  const destSwitch = el.querySelector('.rule-dest-switch');
+  const targetType = (destSwitch && destSwitch.dataset.mode === 'sheet') ? 'sheet' : 'landing';
+  const landingLink = (el.querySelector('.rule-link') && el.querySelector('.rule-link').value.trim()) || '';
+  const partnerSheetUrl = (el.querySelector('.rule-partner-sheet') && el.querySelector('.rule-partner-sheet').value.trim()) || '';
+  const link = targetType === 'sheet' ? partnerSheetUrl : landingLink;
+  const strictFioToggle = el.querySelector('.rule-strict-fio-toggle');
+  const strictNameCheck = strictFioToggle ? !!strictFioToggle.checked : true;
+  const focusBtnEl = el.querySelector('.rule-focus-btn');
+  const focusWindow = focusBtnEl ? focusBtnEl.classList.contains('is-on') : false;
+  const sets = readSets(el);
+  const primary = sets[0] || { roles: [], genders: [], cities: [], texts: [] };
+  const color = (el.querySelector('.color-grid') && el.querySelector('.color-grid').dataset.color) || '';
+  const ignoredFilters = el._ignoreMs ? el._ignoreMs.getSelected() : [];
+  const sendLimit = limitNumber((el.querySelector('.rule-limit') || {}).value);
+  const parseLimit = limitNumber((el.querySelector('.rule-parse-limit') || {}).value);
+  const rateLimit = limitNumber((el.querySelector('.rule-rate-limit') || {}).value);
+  const stored = {
+    id: el.dataset.ruleId || newItemId(),
+    name,
+    isActive,
+    targetType,
+    link,
+    landingLink,
+    partnerSheetUrl,
+    strictNameCheck,
+    focusWindow,
+    cities: primary.cities,
+    texts: primary.texts,
+    roles: primary.roles,
+    genders: primary.genders,
+    sets,
+    color,
+    ignoredFilters
+  };
+  if (currentGroupId) stored.groupId = currentGroupId;
+  if (sendLimit != null) stored.sendLimit = sendLimit;
+  if (parseLimit != null && parseLimit > 0) stored.parseLimit = parseLimit;
+  if (rateLimit != null && rateLimit > 0) stored.rateLimit = rateLimit;
+  if (el.dataset.autoPausedReason && stored.isActive) stored.autoPausedReason = el.dataset.autoPausedReason;
+  if (Array.isArray(el._pausedCities) && el._pausedCities.length) stored.pausedCities = el._pausedCities;
+  return stored;
+}
+
 function saveOptions() {
   if (!rulesLoaded) return;
   const rules = [];
@@ -5389,6 +5445,19 @@ function restoreOptions() {
     applyOptionsView(result.optionsView);
     if (dirty || recoveredFromProfile) saveOptions();
     enforceExhaustedRules();
+    if (window.__hrPendingRestoreFocusId) {
+      const focusId = window.__hrPendingRestoreFocusId;
+      window.__hrPendingRestoreFocusId = '';
+      const targetEl = document.querySelector(`#rules-container .rule[data-rule-id="${CSS.escape(focusId)}"]`);
+      if (targetEl) {
+        targetEl.classList.remove('collapsed');
+        saveOptionsView();
+        layoutRulesMasonry();
+        targetEl.classList.add('hr-just-restored');
+        targetEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        setTimeout(() => targetEl.classList.remove('hr-just-restored'), 1800);
+      }
+    }
   });
 }
 
@@ -5506,8 +5575,14 @@ function downloadJsonFile(data, prefix) {
 
 function stripPersonalUrlsFromRule(rule) {
   const clean = Object.assign({}, rule);
+  const isPersonal = (u) => {
+    const s = String(u || '').toLowerCase();
+    return s.includes('script.google.com/macros') || s.includes('docs.google.com/spreadsheets');
+  };
   if (clean.partnerPostUrl) delete clean.partnerPostUrl;
   if (clean.partnerSheetUrl) delete clean.partnerSheetUrl;
+  if (isPersonal(clean.link) || clean.targetType === 'sheet') clean.link = '';
+  if (isPersonal(clean.landingLink)) clean.landingLink = '';
   return clean;
 }
 
@@ -5593,6 +5668,7 @@ function exportUnifiedSettings() {
 
 function importUnifiedSettings(event) {
   const file = event.target.files[0];
+  event.target.value = '';
   if (!file) return;
   const reader = new FileReader();
   reader.onload = (e) => {
@@ -5719,6 +5795,7 @@ function importUnifiedSettings(event) {
               }
               if (dKey && toSet.dadataKey !== undefined) dKey.value = toSet.dadataKey || '';
               if (dSecret && toSet.dadataSecret !== undefined) dSecret.value = toSet.dadataSecret || '';
+              if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
               updateStats();
 
               alert('✅ Все настройки расширения успешно загружены!');
@@ -6857,8 +6934,25 @@ function syncHubResumeBanner() {
   window.__syncHrDrawerBadges = syncHrDrawerBadges;
   syncHrDrawerBadges();
 
+  function closeHrDrawer() {
+    if (drawerEl) drawerEl.hidden = true;
+    activeDrawerMode = null;
+  }
+  window.__closeHrDrawer = closeHrDrawer;
+
+  document.addEventListener('click', (e) => {
+    if (!drawerEl || drawerEl.hidden) return;
+    if (e.target.closest('#hr-drawer-popover') || e.target.closest('#dock-archive-btn') || e.target.closest('#dock-trash-btn')) return;
+    closeHrDrawer();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawerEl && !drawerEl.hidden) closeHrDrawer();
+  });
+
   function formatRulePreview(rule, mode) {
-    const sets = Array.isArray(rule && rule.sets) ? rule.sets : [];
+    const sets = (Array.isArray(rule && rule.sets) && rule.sets.length)
+      ? rule.sets
+      : [{ roles: (rule && rule.roles) || [], genders: (rule && rule.genders) || [], cities: (rule && rule.cities) || [], texts: (rule && rule.texts) || [] }];
     const roles = [];
     const genders = [];
     const cities = [];
@@ -6873,9 +6967,10 @@ function syncHubResumeBanner() {
     const genderMap = { male: 'М', female: 'Ж' };
     const dateVal = mode === 'trash' ? rule.deletedAt : rule.archivedAt;
     const dateLabel = mode === 'trash' ? 'Удалён' : 'В архиве с';
+    const displayLink = (rule && (rule.landingLink || rule.link)) || '';
     return [
       dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
-      rule.link ? `<div><span class="hr-drawer-row-label">Ссылка:</span> ${escLastHtml(rule.link)}</div>` : '',
+      displayLink ? `<div><span class="hr-drawer-row-label">Ссылка:</span> ${escLastHtml(displayLink)}</div>` : '',
       roles.length ? `<div><span class="hr-drawer-row-label">Роли:</span> ${escLastHtml(roles.map(r => roleMap[r] || r).join(', '))}</div>` : '',
       genders.length ? `<div><span class="hr-drawer-row-label">Пол:</span> ${escLastHtml(genders.map(g => genderMap[g] || g).join(', '))}</div>` : '',
       texts.length ? `<div><span class="hr-drawer-row-label">Этап:</span> ${escLastHtml(texts.join(', '))}</div>` : '',
@@ -6885,6 +6980,7 @@ function syncHubResumeBanner() {
 
   function renderDrawer(mode) {
     if (!drawerEl || !drawerListEl || !drawerTitleEl) return;
+    closeAllLandingPopovers('drawer');
     activeDrawerMode = mode;
     const storageKey = mode === 'trash' ? 'trashedRules' : 'archivedRules';
     drawerTitleEl.textContent = mode === 'trash' ? 'Корзина фильтров' : 'Архив фильтров';
@@ -6907,6 +7003,10 @@ function syncHubResumeBanner() {
         const head = document.createElement('div');
         head.className = 'hr-drawer-card-head';
 
+        const chevron = document.createElement('span');
+        chevron.className = 'hr-drawer-chevron';
+        chevron.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+
         const dot = document.createElement('span');
         dot.className = 'hr-drawer-dot';
         dot.style.background = rule.color || '#64748b';
@@ -6928,8 +7028,13 @@ function syncHubResumeBanner() {
         head.addEventListener('click', (ev) => {
           if (ev.target === restoreBtn) return;
           const willOpen = body.hidden;
-          drawerListEl.querySelectorAll('.hr-drawer-card-body').forEach((b) => { b.hidden = true; });
+          drawerListEl.querySelectorAll('.hr-drawer-card').forEach((c) => {
+            c.classList.remove('is-open');
+            const b = c.querySelector('.hr-drawer-card-body');
+            if (b) b.hidden = true;
+          });
           body.hidden = !willOpen;
+          card.classList.toggle('is-open', willOpen);
           if (willOpen) {
             setTimeout(() => { card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 40);
           }
@@ -6940,9 +7045,10 @@ function syncHubResumeBanner() {
           chrome.storage.local.get(['highlightRules', storageKey], (st) => {
             const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
             const nextList = list.filter(r => r && r.id !== rule.id);
-            const cleanRule = Object.assign({}, rule, { collapsed: false });
+            const cleanRule = Object.assign({}, rule);
             delete cleanRule.deletedAt;
             delete cleanRule.archivedAt;
+            delete cleanRule.collapsed;
             const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
             if (!cleanRule.id || mainRules.some(r => r && r.id === cleanRule.id)) {
               cleanRule.id = 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -6950,25 +7056,17 @@ function syncHubResumeBanner() {
             mainRules.push(cleanRule);
             const payload = { highlightRules: mainRules };
             payload[storageKey] = nextList;
+            window.__hrPendingRestoreFocusId = cleanRule.id;
             chrome.storage.local.set(payload, () => {
               syncHrDrawerBadges();
-              drawerEl.hidden = true;
-              activeDrawerMode = null;
+              closeHrDrawer();
               document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
               restoreOptions();
-              setTimeout(() => {
-                const el = document.querySelector(`#rules-container .rule[data-rule-id="${cleanRule.id}"]`);
-                if (el) {
-                  el.classList.remove('collapsed');
-                  el.classList.add('hr-just-restored');
-                  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                  setTimeout(() => el.classList.remove('hr-just-restored'), 1800);
-                }
-              }, 80);
             });
           });
         });
 
+        head.appendChild(chevron);
         head.appendChild(dot);
         head.appendChild(name);
         head.appendChild(restoreBtn);
@@ -6984,8 +7082,7 @@ function syncHubResumeBanner() {
     dockArchiveBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'archive') {
-        drawerEl.hidden = true;
-        activeDrawerMode = null;
+        closeHrDrawer();
         return;
       }
       renderDrawer('archive');
@@ -6995,26 +7092,33 @@ function syncHubResumeBanner() {
     dockTrashBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'trash') {
-        drawerEl.hidden = true;
-        activeDrawerMode = null;
+        closeHrDrawer();
         return;
       }
       renderDrawer('trash');
     });
   }
   if (drawerCloseBtn) {
-    drawerCloseBtn.addEventListener('click', () => {
-      if (drawerEl) drawerEl.hidden = true;
-      activeDrawerMode = null;
-    });
+    drawerCloseBtn.addEventListener('click', closeHrDrawer);
   }
   if (drawerClearBtn) {
     drawerClearBtn.addEventListener('click', () => {
-      if (!confirm('Очистить корзину? Удалённые фильтры нельзя будет вернуть.')) return;
-      chrome.storage.local.set({ trashedRules: [] }, () => {
-        syncHrDrawerBadges();
-        renderDrawer('trash');
-      });
+      showHrChoiceMenu(
+        'Очистить корзину?',
+        'Все удалённые фильтры будут стёрты без возможности возврата.',
+        [
+          {
+            label: 'Да, очистить корзину',
+            desc: 'Удалить все сохранённые в корзине фильтры.',
+            onSelect: () => {
+              chrome.storage.local.set({ trashedRules: [] }, () => {
+                syncHrDrawerBadges();
+                renderDrawer('trash');
+              });
+            }
+          }
+        ]
+      );
     });
   }
 })();

@@ -354,15 +354,17 @@ html[data-theme="dark"] .rule:not(.collapsed) .rule-header {
 
 /* 12. Компактная нижняя панель (12 кнопок по 30×30 px в 480 px) */
 .grouped-bar.top-controls-row {
-  padding: 7px 9px;
+  padding: 6px 8px;
 }
 .grouped-bar > .bar-groups {
-  gap: 5px;
+  gap: 4px;
 }
 .grouped-bar .bar-group {
-  gap: 3px;
+  gap: 2px;
 }
-.grouped-bar .bar-icon-btn {
+html .grouped-bar .bar-icon-btn,
+html.options-tablet .grouped-bar .bar-icon-btn,
+html.options-panel .grouped-bar .bar-icon-btn {
   width: 30px;
   height: 30px;
 }
@@ -370,9 +372,15 @@ html[data-theme="dark"] .rule:not(.collapsed) .rule-header {
   width: 17px;
   height: 17px;
 }
-html.options-tablet .grouped-bar .bar-icon-btn {
-  width: 34px;
-  height: 34px;
+@media (min-width: 560px) {
+  html.options-tablet .grouped-bar .bar-icon-btn,
+  html.options-panel .grouped-bar .bar-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .grouped-bar .bar-group {
+    gap: 4px;
+  }
 }
 
 /* 13. Иконки Архива и Корзины + счётчик */
@@ -389,16 +397,16 @@ html.options-tablet .grouped-bar .bar-icon-btn {
 .hr-dock-count-badge {
   position: absolute;
   top: -2px;
-  right: -3px;
-  min-width: 15px;
-  height: 15px;
+  right: -1px;
+  min-width: 14px;
+  height: 14px;
   padding: 0 3px;
   border-radius: 999px;
   background: var(--blue);
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
-  line-height: 15px;
+  line-height: 14px;
   text-align: center;
   pointer-events: none;
 }
@@ -511,6 +519,16 @@ html.options-tablet .grouped-bar .bar-icon-btn {
   flex-shrink: 0;
   border: 1px solid rgba(15, 23, 42, 0.15);
 }
+.hr-drawer-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+.hr-drawer-card.is-open .hr-drawer-chevron {
+  transform: rotate(180deg);
+}
 .hr-drawer-name {
   flex: 1;
   min-width: 0;
@@ -588,10 +606,10 @@ html.options-tablet .grouped-bar .bar-icon-btn {
   outline-offset: 2px;
 }
 
-/* 16. Кнопка «Скопировать лог» в Центре уведомлений */
-.notif-copy-log-btn {
-  margin-left: auto;
-  margin-right: 4px;
+/* 16. Кнопка «Скопировать лог» в Центре уведомлений (левая колонка шапки) */
+.popover-card-head .notif-copy-log-btn {
+  grid-column: 1;
+  justify-self: start;
   color: var(--muted);
 }
 .notif-copy-log-btn.is-copied {

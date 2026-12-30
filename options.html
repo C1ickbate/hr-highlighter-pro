@@ -3021,6 +3021,9 @@ textarea:focus-visible,
           <button type="button" id="notif-tab-report" class="notif-tab-btn" role="tab">Отчёт прогонов</button>
           <button type="button" id="notif-tab-summary" class="notif-tab-btn" role="tab">Сводка</button>
         </div>
+        <button type="button" id="notif-copy-log-btn" class="bar-icon-btn notif-copy-log-btn" title="Скопировать лог ошибок (без ключей и телефонов)" aria-label="Скопировать лог ошибок">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+        </button>
         <button type="button" id="notif-clear-btn" class="bar-icon-btn notif-clear-btn hub-head-right" title="Очистить историю уведомлений">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
         </button>
@@ -3293,6 +3296,18 @@ textarea:focus-visible,
           <div id="landing-auto-note" class="parse-status-note" title="Двойной щелчок — скрыть"></div>
         </div>
 
+        <!-- Всплывающее окно Архива / Корзины фильтров -->
+        <div id="hr-drawer-popover" class="hr-drawer-popover" hidden>
+          <div class="hr-drawer-head">
+            <span id="hr-drawer-title" class="hr-drawer-title">Архив</span>
+            <div class="hr-drawer-head-actions">
+              <button type="button" id="hr-drawer-clear-btn" class="hr-drawer-clear-btn" hidden>Очистить корзину</button>
+              <button type="button" id="hr-drawer-close-btn" class="hr-drawer-close-btn" aria-label="Закрыть">×</button>
+            </div>
+          </div>
+          <div id="hr-drawer-list" class="hr-drawer-list"></div>
+        </div>
+
         <!-- Нижний док-бар -->
         <div class="top-controls-row grouped-bar">
           <div class="bar-groups">
@@ -3305,6 +3320,9 @@ textarea:focus-visible,
               </button>
               <button type="button" id="landing-search-btn" class="bar-icon-btn" title="Поиск по фильтрам | ЛКМ — поиск | ПКМ — только включённые | СКМ — требуют внимания">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg>
+              </button>
+              <button type="button" id="dock-health-check-btn" class="bar-icon-btn" title="Проверить всё | Скрипт, таблицы, ссылки, DaData, AI, уведомления">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
               </button>
             </div>
             <span class="bar-divider"></span>
@@ -3325,14 +3343,19 @@ textarea:focus-visible,
             </div>
             <span class="bar-divider"></span>
             <div class="bar-group">
-              <button type="button" id="dock-health-check-btn" class="bar-icon-btn" title="Проверить всё | Скрипт, таблицы, DaData, AI, уведомления">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
-              </button>
               <button type="button" id="export-rules-btn" class="bar-icon-btn" title="Сохранить настройки | ЛКМ — в Базу данных (облако) | ПКМ — файлом на ПК">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><line x1="12" y1="3" x2="12" y2="8"></line><polyline points="8 8 12 12 16 8"></polyline></svg>
               </button>
               <button type="button" id="import-rules-btn" class="bar-icon-btn" title="Загрузить настройки | ЛКМ — из Базы данных (облако) | ПКМ — из файла на ПК">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><line x1="12" y1="7" x2="12" y2="12"></line><polyline points="8 7 12 3 16 7"></polyline></svg>
+              </button>
+              <button type="button" id="dock-archive-btn" class="bar-icon-btn hr-dock-drawer-btn is-empty" title="Архив фильтров | Временно скрытые фильтры">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>
+                <span id="archive-count-badge" class="hr-dock-count-badge" hidden></span>
+              </button>
+              <button type="button" id="dock-trash-btn" class="bar-icon-btn hr-dock-drawer-btn is-empty" title="Корзина фильтров | Последние 10 удалённых">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                <span id="trash-count-badge" class="hr-dock-count-badge is-trash" hidden></span>
               </button>
             </div>
           </div>

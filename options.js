@@ -3759,6 +3759,9 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
       <button type="button" class="save-rule-btn" title="Сохранить изменения">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
       </button>
+      <button type="button" class="archive-rule-btn" title="В архив">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>
+      </button>
       <button type="button" class="delete-rule-btn" title="Удалить фильтр">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
       </button>
@@ -4230,6 +4233,32 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     }
   });
 
+  const archBtn = div.querySelector('.archive-rule-btn');
+  if (archBtn) {
+    archBtn.addEventListener('click', () => {
+      const id = div.dataset.ruleId;
+      saveOptions();
+      chrome.storage.local.get(['highlightRules', 'archivedRules'], (res) => {
+        const all = Array.isArray(res.highlightRules) ? res.highlightRules : [];
+        const target = all.find(r => r && r.id === id);
+        if (!target) return;
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const archivedItem = Object.assign({}, target, {
+          archivedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+        });
+        const nextRules = all.filter(r => r && r.id !== id);
+        const nextArchive = [archivedItem].concat((Array.isArray(res.archivedRules) ? res.archivedRules : []).filter(r => r && r.id !== id));
+        chrome.storage.local.set({ highlightRules: nextRules, archivedRules: nextArchive }, () => {
+          div.remove();
+          refreshAllMultiSelects();
+          saveOptionsView();
+          if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
+        });
+      });
+    });
+  }
+
   div.querySelector('.delete-rule-btn').addEventListener('click', () => {
     const id = div.dataset.ruleId;
     const ruleTitle = (div.querySelector('.rule-name') && div.querySelector('.rule-name').value.trim()) || 'Без названия';
@@ -4238,6 +4267,22 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     const savedSend = id && sendCounts[id] != null ? sendCounts[id] : null;
     const savedParse = id && parseCounts[id] != null ? parseCounts[id] : null;
     const savedMode = id && landingLastMode[id] ? landingLastMode[id] : null;
+    let trashedSnapshot = null;
+    chrome.storage.local.get(['highlightRules', 'trashedRules'], (res) => {
+      const all = Array.isArray(res.highlightRules) ? res.highlightRules : [];
+      const found = id ? all.find(r => r && r.id === id) : null;
+      if (found) {
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        trashedSnapshot = Object.assign({}, found, {
+          deletedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+        });
+        const nextTrash = [trashedSnapshot].concat((Array.isArray(res.trashedRules) ? res.trashedRules : []).filter(r => r && r.id !== id)).slice(0, 10);
+        chrome.storage.local.set({ trashedRules: nextTrash }, () => {
+          if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
+        });
+      }
+    });
     div.remove();
     setSendCount(id, null);
     setParseCount(id, null);
@@ -4260,6 +4305,14 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
       if (savedMode) {
         landingLastMode[id] = savedMode;
         chrome.storage.local.set({ landingLastMode: Object.assign({}, landingLastMode) });
+      }
+      if (trashedSnapshot && id) {
+        chrome.storage.local.get(['trashedRules'], (res) => {
+          const nextTrash = (Array.isArray(res.trashedRules) ? res.trashedRules : []).filter(r => r && r.id !== id);
+          chrome.storage.local.set({ trashedRules: nextTrash }, () => {
+            if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
+          });
+        });
       }
       saveOptions();
       refreshAllMultiSelects();
@@ -6721,6 +6774,246 @@ function syncHubResumeBanner() {
           const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
           return `<div class="health-notice-line st-${st}"><span class="health-notice-name"><span>${icon}</span><span>${escLastHtml(item.name)}</span></span><span class="health-notice-detail">${escLastHtml(item.detail)}</span></div>`;
         }).join('');
+        // Дополнительно проверяем доступность ссылок активных лендингов
+        chrome.runtime.sendMessage({ action: 'checkLandingLinks' }, (linkResp) => {
+          if (chrome.runtime.lastError || !linkResp || !linkResp.ok || !Array.isArray(linkResp.results) || !linkResp.results.length) return;
+          const extraHtml = linkResp.results.map((item) => {
+            const st = item.status === 'err' ? 'err' : (item.status === 'warn' ? 'warn' : 'ok');
+            const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
+            return `<div class="health-notice-line st-${st}"><span class="health-notice-name"><span>${icon}</span><span>Лендинг: ${escLastHtml(item.name)}</span></span><span class="health-notice-detail">${escLastHtml(item.detail)}</span></div>`;
+          }).join('');
+          note.insertAdjacentHTML('beforeend', extraHtml);
+        });
+      });
+    });
+  }
+
+  // ==================== АРХИВ, КОРЗИНА И КОПИРОВАНИЕ ЛОГА ====================
+  const copyLogBtn = document.getElementById('notif-copy-log-btn');
+  if (copyLogBtn) {
+    copyLogBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      chrome.storage.local.get(['hrErrorLog', 'notificationHistory'], (res) => {
+        const ver = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '';
+        const now = new Date();
+        const header = `HR Highlighter Pro v${ver} | ${now.toLocaleString('ru-RU')}`;
+        const logs = Array.isArray(res && res.hrErrorLog) ? res.hrErrorLog : [];
+        const body = logs.length
+          ? logs.join('\n')
+          : 'Ошибок пока не зафиксировано.';
+        const text = `${header}\n${body}`;
+        const finish = () => {
+          copyLogBtn.classList.add('is-copied');
+          setTimeout(() => copyLogBtn.classList.remove('is-copied'), 1200);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(finish, finish);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (_) {}
+          ta.remove();
+          finish();
+        }
+      });
+    });
+  }
+
+  const drawerEl = document.getElementById('hr-drawer-popover');
+  const drawerTitleEl = document.getElementById('hr-drawer-title');
+  const drawerListEl = document.getElementById('hr-drawer-list');
+  const drawerClearBtn = document.getElementById('hr-drawer-clear-btn');
+  const drawerCloseBtn = document.getElementById('hr-drawer-close-btn');
+  const dockArchiveBtn = document.getElementById('dock-archive-btn');
+  const dockTrashBtn = document.getElementById('dock-trash-btn');
+  const archiveBadgeEl = document.getElementById('archive-count-badge');
+  const trashBadgeEl = document.getElementById('trash-count-badge');
+  let activeDrawerMode = null;
+
+  function syncHrDrawerBadges() {
+    chrome.storage.local.get(['archivedRules', 'trashedRules'], (res) => {
+      const aCnt = Array.isArray(res && res.archivedRules) ? res.archivedRules.length : 0;
+      const tCnt = Array.isArray(res && res.trashedRules) ? res.trashedRules.length : 0;
+      if (dockArchiveBtn) {
+        dockArchiveBtn.classList.toggle('is-empty', aCnt === 0);
+        dockArchiveBtn.classList.toggle('has-items', aCnt > 0);
+      }
+      if (archiveBadgeEl) {
+        archiveBadgeEl.textContent = String(aCnt);
+        archiveBadgeEl.hidden = aCnt === 0;
+      }
+      if (dockTrashBtn) {
+        dockTrashBtn.classList.toggle('is-empty', tCnt === 0);
+        dockTrashBtn.classList.toggle('has-items', tCnt > 0);
+      }
+      if (trashBadgeEl) {
+        trashBadgeEl.textContent = String(tCnt);
+        trashBadgeEl.hidden = tCnt === 0;
+      }
+    });
+  }
+  window.__syncHrDrawerBadges = syncHrDrawerBadges;
+  syncHrDrawerBadges();
+
+  function formatRulePreview(rule, mode) {
+    const sets = Array.isArray(rule && rule.sets) ? rule.sets : [];
+    const roles = [];
+    const genders = [];
+    const cities = [];
+    const texts = [];
+    sets.forEach((s) => {
+      (Array.isArray(s && s.roles) ? s.roles : []).forEach((x) => { if (!roles.includes(x)) roles.push(x); });
+      (Array.isArray(s && s.genders) ? s.genders : []).forEach((x) => { if (!genders.includes(x)) genders.push(x); });
+      (Array.isArray(s && s.cities) ? s.cities : []).forEach((x) => { if (x && !cities.includes(x)) cities.push(x); });
+      (Array.isArray(s && s.texts) ? s.texts : []).forEach((x) => { if (x && !texts.includes(x)) texts.push(x); });
+    });
+    const roleMap = { cart: 'Сборщик', car: 'Водитель', bike: 'Вело', walker: 'Пеший' };
+    const genderMap = { male: 'М', female: 'Ж' };
+    const dateVal = mode === 'trash' ? rule.deletedAt : rule.archivedAt;
+    const dateLabel = mode === 'trash' ? 'Удалён' : 'В архиве с';
+    return [
+      dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
+      rule.link ? `<div><span class="hr-drawer-row-label">Ссылка:</span> ${escLastHtml(rule.link)}</div>` : '',
+      roles.length ? `<div><span class="hr-drawer-row-label">Роли:</span> ${escLastHtml(roles.map(r => roleMap[r] || r).join(', '))}</div>` : '',
+      genders.length ? `<div><span class="hr-drawer-row-label">Пол:</span> ${escLastHtml(genders.map(g => genderMap[g] || g).join(', '))}</div>` : '',
+      texts.length ? `<div><span class="hr-drawer-row-label">Этап:</span> ${escLastHtml(texts.join(', '))}</div>` : '',
+      cities.length ? `<div><span class="hr-drawer-row-label">Города (${cities.length}):</span></div><div class="hr-drawer-cities">${escLastHtml(cities.join('\n'))}</div>` : ''
+    ].filter(Boolean).join('') || '<div>Пустой фильтр</div>';
+  }
+
+  function renderDrawer(mode) {
+    if (!drawerEl || !drawerListEl || !drawerTitleEl) return;
+    activeDrawerMode = mode;
+    const storageKey = mode === 'trash' ? 'trashedRules' : 'archivedRules';
+    drawerTitleEl.textContent = mode === 'trash' ? 'Корзина фильтров' : 'Архив фильтров';
+    if (drawerClearBtn) drawerClearBtn.hidden = mode !== 'trash';
+
+    chrome.storage.local.get([storageKey], (res) => {
+      const items = Array.isArray(res && res[storageKey]) ? res[storageKey] : [];
+      if (drawerClearBtn && mode === 'trash') drawerClearBtn.hidden = items.length === 0;
+      drawerListEl.innerHTML = '';
+      if (!items.length) {
+        drawerListEl.innerHTML = `<div class="hr-drawer-empty">${mode === 'trash' ? 'Корзина пуста' : 'Архив пуст'}</div>`;
+        drawerEl.hidden = false;
+        return;
+      }
+
+      items.forEach((rule) => {
+        const card = document.createElement('div');
+        card.className = 'hr-drawer-card';
+
+        const head = document.createElement('div');
+        head.className = 'hr-drawer-card-head';
+
+        const dot = document.createElement('span');
+        dot.className = 'hr-drawer-dot';
+        dot.style.background = rule.color || '#64748b';
+
+        const name = document.createElement('span');
+        name.className = 'hr-drawer-name';
+        name.textContent = rule.name || 'Без названия';
+
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'hr-drawer-restore-btn';
+        restoreBtn.textContent = 'Вернуть';
+
+        const body = document.createElement('div');
+        body.className = 'hr-drawer-card-body';
+        body.hidden = true;
+        body.innerHTML = formatRulePreview(rule, mode);
+
+        head.addEventListener('click', (ev) => {
+          if (ev.target === restoreBtn) return;
+          const willOpen = body.hidden;
+          drawerListEl.querySelectorAll('.hr-drawer-card-body').forEach((b) => { b.hidden = true; });
+          body.hidden = !willOpen;
+          if (willOpen) {
+            setTimeout(() => { card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 40);
+          }
+        });
+
+        restoreBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          chrome.storage.local.get(['highlightRules', storageKey], (st) => {
+            const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
+            const nextList = list.filter(r => r && r.id !== rule.id);
+            const cleanRule = Object.assign({}, rule, { collapsed: false });
+            delete cleanRule.deletedAt;
+            delete cleanRule.archivedAt;
+            const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
+            if (!cleanRule.id || mainRules.some(r => r && r.id === cleanRule.id)) {
+              cleanRule.id = 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+            }
+            mainRules.push(cleanRule);
+            const payload = { highlightRules: mainRules };
+            payload[storageKey] = nextList;
+            chrome.storage.local.set(payload, () => {
+              syncHrDrawerBadges();
+              drawerEl.hidden = true;
+              activeDrawerMode = null;
+              document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+              restoreOptions();
+              setTimeout(() => {
+                const el = document.querySelector(`#rules-container .rule[data-rule-id="${cleanRule.id}"]`);
+                if (el) {
+                  el.classList.remove('collapsed');
+                  el.classList.add('hr-just-restored');
+                  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                  setTimeout(() => el.classList.remove('hr-just-restored'), 1800);
+                }
+              }, 80);
+            });
+          });
+        });
+
+        head.appendChild(dot);
+        head.appendChild(name);
+        head.appendChild(restoreBtn);
+        card.appendChild(head);
+        card.appendChild(body);
+        drawerListEl.appendChild(card);
+      });
+      drawerEl.hidden = false;
+    });
+  }
+
+  if (dockArchiveBtn) {
+    dockArchiveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'archive') {
+        drawerEl.hidden = true;
+        activeDrawerMode = null;
+        return;
+      }
+      renderDrawer('archive');
+    });
+  }
+  if (dockTrashBtn) {
+    dockTrashBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (drawerEl && !drawerEl.hidden && activeDrawerMode === 'trash') {
+        drawerEl.hidden = true;
+        activeDrawerMode = null;
+        return;
+      }
+      renderDrawer('trash');
+    });
+  }
+  if (drawerCloseBtn) {
+    drawerCloseBtn.addEventListener('click', () => {
+      if (drawerEl) drawerEl.hidden = true;
+      activeDrawerMode = null;
+    });
+  }
+  if (drawerClearBtn) {
+    drawerClearBtn.addEventListener('click', () => {
+      if (!confirm('Очистить корзину? Удалённые фильтры нельзя будет вернуть.')) return;
+      chrome.storage.local.set({ trashedRules: [] }, () => {
+        syncHrDrawerBadges();
+        renderDrawer('trash');
       });
     });
   }

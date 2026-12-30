@@ -1373,9 +1373,11 @@ if (!isKuper) {
     if (yfQuestions().length === 0) {
       if (window !== window.top) return;
       showYfDiag(`вопросы не найдены (inputs:${document.querySelectorAll('input').length})`);
+      try { chrome.runtime.sendMessage({ action: 'yfQuestionsMissing', url: window.location.href }, () => void chrome.runtime.lastError); } catch (_) {}
       finishLandingSubmit(false);
       return;
     }
+    try { chrome.runtime.sendMessage({ action: 'yfQuestionsFound', url: window.location.href }, () => void chrome.runtime.lastError); } catch (_) {}
     const fetchMacroData = () => new Promise((resolve) => {
       let tries = 0;
       const ask = () => {

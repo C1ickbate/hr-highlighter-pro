@@ -699,15 +699,41 @@ chrome.storage.local.get(['pipelineState', 'persistedDispatchQueue', 'persistedD
   }
 });
 
-function notifyUser(title, message) {
+const notifTargetById = {};
+function hrSanitizeLogText(s) {
+  return String(s || '')
+    .replace(/key=[A-Za-z0-9_\-]{12,}/gi, 'key=***')
+    .replace(/bot\d+:[A-Za-z0-9_\-]{15,}/gi, 'bot***:***')
+    .replace(/Bearer\s+[A-Za-z0-9._\-]{12,}/gi, 'Bearer ***')
+    .replace(/\+?\d[\d\s\-()]{9,}\d/g, '***');
+}
+function appendHrErrorLog(level, message) {
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const line = `${p(now.getDate())}.${p(now.getMonth() + 1)} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())} [${level || 'ИНФО'}] ${hrSanitizeLogText(message)}`;
+  chrome.storage.local.get(['hrErrorLog'], (res) => {
+    void chrome.runtime.lastError;
+    const list = Array.isArray(res && res.hrErrorLog) ? res.hrErrorLog.slice(0, 99) : [];
+    list.unshift(line);
+    chrome.storage.local.set({ hrErrorLog: list }, () => void chrome.runtime.lastError);
+  });
+}
+
+function notifyUser(title, message, meta) {
   const t = String(title || 'HR Highlighter Pro');
   const m = String(message || '');
   const combined = (t + ' ' + m).toLowerCase();
-  const isHigh = /капч|останов|ошиб|лимит|сбой|прерван/.test(combined);
+  const isHigh = /капч|останов|ошиб|лимит|сбой|прерван|завис|изменилась/.test(combined);
   sendExternalAlert(t, m, isHigh ? 'high' : 'default');
   if (!chrome.notifications || typeof chrome.notifications.create !== 'function') return;
+  const notifId = 'hr_n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  if (meta && (meta.tabId || meta.url || meta.action)) {
+    notifTargetById[notifId] = { tabId: meta.tabId || null, windowId: meta.windowId || null, url: meta.url || '', action: meta.action || '' };
+    const keys = Object.keys(notifTargetById);
+    if (keys.length > 50) delete notifTargetById[keys[0]];
+  }
   try {
-    chrome.notifications.create({
+    chrome.notifications.create(notifId, {
       type: 'basic',
       iconUrl: 'icon.png',
       title: t,
@@ -729,7 +755,10 @@ function recordNotificationEvent(title, message, tone, sendWindowsToast, session
   const m = String(message || '').trim();
   if (!t && !m) return;
   if (sendWindowsToast) {
-    notifyUser(t, m);
+    notifyUser(t, m, meta);
+  }
+  if (tone === 'err' || tone === 'warn') {
+    appendHrErrorLog(tone === 'err' ? 'ОШИБКА' : 'ВНИМАНИЕ', `${t}${m ? ': ' + m : ''}`);
   }
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -5261,10 +5290,137 @@ async function hrCheckForUpdates(force) {
 
 if (chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || message.action !== 'checkForUpdatesNow') return;
-    hrCheckForUpdates(true).then((result) => sendResponse(result));
-    return true;
+    if (!message || !message.action) return;
+    if (message.action === 'checkForUpdatesNow') {
+      hrCheckForUpdates(true).then((result) => sendResponse(result));
+      return true;
+    }
+    if (message.action === 'checkLandingLinks') {
+      chrome.storage.local.get(['highlightRules'], async (res) => {
+        void chrome.runtime.lastError;
+        const rules = (Array.isArray(res && res.highlightRules) ? res.highlightRules : []).filter(r => r && r.isActive !== false);
+        const seen = new Set();
+        const targets = [];
+        for (const r of rules) {
+          const raw = String(r.link || '').trim();
+          if (!raw || !/^https?:\/\//i.test(raw) || raw.includes('docs.google.com/spreadsheets') || raw.includes('script.google.com/macros')) continue;
+          if (seen.has(raw)) continue;
+          seen.add(raw);
+          targets.push({ name: r.name || raw.slice(0, 32), url: raw });
+        }
+        if (!targets.length) {
+          sendResponse({ ok: true, results: [] });
+          return;
+        }
+        const results = await Promise.all(targets.map(async (item) => {
+          try {
+            const resp = await fetchWithTimeout(item.url, { method: 'GET', redirect: 'follow' }, 5000);
+            if (resp.status === 404 || resp.status === 410) {
+              return { name: item.name, status: 'err', detail: `HTTP ${resp.status} — страница не найдена` };
+            }
+            if (resp.status === 403 || resp.status === 405 || resp.status === 401 || resp.status === 429) {
+              return { name: item.name, status: 'warn', detail: `HTTP ${resp.status} — проверьте вручную` };
+            }
+            if (resp.ok || (resp.status >= 300 && resp.status < 400)) {
+              return { name: item.name, status: 'ok', detail: 'Доступна' };
+            }
+            return { name: item.name, status: 'warn', detail: `HTTP ${resp.status} — проверьте вручную` };
+          } catch (_) {
+            return { name: item.name, status: 'err', detail: 'Нет ответа (таймаут или сбой)' };
+          }
+        }));
+        sendResponse({ ok: true, results });
+      });
+      return true;
+    }
+    if (message.action === 'yfQuestionsMissing') {
+      const formKey = String(message.url || '').split('?')[0].slice(0, 120) || 'unknown';
+      const tabId = sender && sender.tab && sender.tab.id;
+      const windowId = sender && sender.tab && sender.tab.windowId;
+      chrome.storage.local.get(['yfMissCounts'], (res) => {
+        void chrome.runtime.lastError;
+        const map = (res && res.yfMissCounts && typeof res.yfMissCounts === 'object') ? Object.assign({}, res.yfMissCounts) : {};
+        const count = (Number(map[formKey]) || 0) + 1;
+        map[formKey] = count;
+        chrome.storage.local.set({ yfMissCounts: map }, () => void chrome.runtime.lastError);
+        if (count === 2) {
+          recordNotificationEvent(
+            'Похоже, изменилась форма Яндекса',
+            `2 раза подряд не нашлись поля на ${formKey}. Проверьте вручную.`,
+            'err',
+            true,
+            null,
+            { tabId, windowId, url: message.url || '' }
+          );
+        }
+      });
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (message.action === 'yfQuestionsFound') {
+      const formKey = String(message.url || '').split('?')[0].slice(0, 120) || 'unknown';
+      chrome.storage.local.get(['yfMissCounts'], (res) => {
+        void chrome.runtime.lastError;
+        const map = (res && res.yfMissCounts && typeof res.yfMissCounts === 'object') ? Object.assign({}, res.yfMissCounts) : {};
+        if (map[formKey]) {
+          delete map[formKey];
+          chrome.storage.local.set({ yfMissCounts: map }, () => void chrome.runtime.lastError);
+        }
+      });
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (message.action === 'appendErrorLog') {
+      appendHrErrorLog(message.level || 'ИНФО', message.message || '');
+      sendResponse({ ok: true });
+      return false;
+    }
   });
+}
+
+// Контроль «зависшего» прогона (порог = макс(3 мин, интервал фильтра × 2))
+let hrLastRunProgressAt = Date.now();
+let hrLastRunSig = '';
+let hrStallNotifiedForSig = '';
+
+function hrCheckStalledRun() {
+  const activeDispatch = !!pipelineState.dispatching && !pipelineState.dispatchPaused;
+  const activeParse = !!pipelineState.parsing && !pipelineState.parsePaused;
+  if (!activeDispatch && !activeParse) {
+    hrLastRunSig = '';
+    hrStallNotifiedForSig = '';
+    return;
+  }
+  const sig = `${activeDispatch ? 'd' : 'p'}:${pipelineState.done || 0}:${pipelineState.parsedCount || 0}:${(pipelineState.queue && pipelineState.queue.length) || 0}`;
+  if (sig !== hrLastRunSig) {
+    hrLastRunSig = sig;
+    hrLastRunProgressAt = Date.now();
+    hrStallNotifiedForSig = '';
+    return;
+  }
+  chrome.storage.local.get(['highlightRules'], (res) => {
+    void chrome.runtime.lastError;
+    const rules = Array.isArray(res && res.highlightRules) ? res.highlightRules : [];
+    const maxIntervalSec = rules.reduce((m, r) => Math.max(m, Number(r && r.interval) || 0), 0);
+    const thresholdMs = Math.max(3 * 60 * 1000, maxIntervalSec * 2 * 1000);
+    if (Date.now() - hrLastRunProgressAt >= thresholdMs && hrStallNotifiedForSig !== sig) {
+      hrStallNotifiedForSig = sig;
+      const what = activeDispatch ? 'Автоотправка' : 'Парсинг';
+      recordNotificationEvent(
+        'Прогон, возможно, завис',
+        `${what} не продвигается больше ${Math.round(thresholdMs / 60000)} мин. Проверьте открытую вкладку.`,
+        'warn',
+        true
+      );
+    }
+  });
+}
+
+if (chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm && alarm.name === 'hr_stall_check') hrCheckStalledRun();
+  });
+  try { chrome.alarms.create('hr_stall_check', { periodInMinutes: 1 }); } catch (_) {}
 }
 
 if (chrome.alarms && chrome.alarms.onAlarm) {
@@ -5286,13 +5442,32 @@ if (chrome.runtime && chrome.runtime.onStartup) {
 }
 if (chrome.notifications && chrome.notifications.onClicked) {
   chrome.notifications.onClicked.addListener((notifId) => {
-    if (notifId !== HR_UPDATE_NOTIF_ID) return;
-    chrome.storage.local.get(['availableUpdate'], (res) => {
-      void chrome.runtime.lastError;
-      const url = (res && res.availableUpdate && res.availableUpdate.url)
-        || `https://github.com/${HR_UPDATE_REPO}/releases/latest`;
-      safeCreateTab({ url, active: true });
-    });
+    if (notifId === HR_UPDATE_NOTIF_ID) {
+      chrome.storage.local.get(['availableUpdate'], (res) => {
+        void chrome.runtime.lastError;
+        const url = (res && res.availableUpdate && res.availableUpdate.url)
+          || `https://github.com/${HR_UPDATE_REPO}/releases/latest`;
+        safeCreateTab({ url, active: true });
+      });
+      return;
+    }
+    const target = notifTargetById[notifId];
+    if (!target) return;
+    if (target.tabId) {
+      chrome.tabs.update(target.tabId, { active: true }, () => {
+        if (chrome.runtime.lastError) {
+          if (target.url) safeCreateTab({ url: target.url, active: true });
+          return;
+        }
+        if (target.windowId && chrome.windows && typeof chrome.windows.update === 'function') {
+          chrome.windows.update(target.windowId, { focused: true }, () => void chrome.runtime.lastError);
+        }
+      });
+    } else if (target.url) {
+      safeCreateTab({ url: target.url, active: true });
+    } else if (target.action === 'openReport') {
+      safeCreateTab({ url: chrome.runtime.getURL('options.html?tab=1'), active: true });
+    }
   });
 }
 hrEnsureUpdateAlarm();

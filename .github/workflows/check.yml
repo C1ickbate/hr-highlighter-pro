@@ -1,0 +1,37 @@
+name: Check extension
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check JS syntax
+        run: |
+          for f in background.js content.js hh-content.js options.js ui-polish.js yandex-page.js; do
+            echo "Checking $f"
+            node --check "$f"
+          done
+      - name: Validate manifest.json
+        run: |
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            if (!m.name || !m.version || m.manifest_version !== 3) {
+              throw new Error('Invalid manifest fields');
+            }
+            for (const part of String(m.version).split('.')) {
+              if (!/^(0|[1-9][0-9]*)$/.test(part) || Number(part) > 65535) {
+                throw new Error('Invalid Chrome version part: ' + part);
+              }
+            }
+            console.log('manifest.json OK:', m.name, m.version);
+          "

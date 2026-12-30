@@ -5211,7 +5211,7 @@ async function hrCheckForUpdates(force) {
     });
     const now = Date.now();
     if (!force && st.updateCheckedAt && now - Number(st.updateCheckedAt) < HR_UPDATE_INTERVAL_MS) {
-      return;
+      return { ok: true, skipped: true };
     }
 
     const resp = await fetchWithTimeout(
@@ -5219,14 +5219,15 @@ async function hrCheckForUpdates(force) {
       { headers: { Accept: 'application/vnd.github+json' } },
       10000
     );
-    if (!resp.ok) return;
+    if (!resp.ok) return { ok: false, error: 'HTTP ' + resp.status };
     const rel = await resp.json();
     const tag = String((rel && rel.tag_name) || '').trim();
     const localVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0';
-    if (!tag) return;
+    if (!tag) return { ok: false, error: 'Нет релизов' };
 
     const releaseUrl = String((rel && rel.html_url) || `https://github.com/${HR_UPDATE_REPO}/releases/latest`);
     const zipUrl = String((rel && rel.zipball_url) || releaseUrl);
+    const body = String((rel && rel.body) || '').trim().slice(0, 1500);
 
     if (hrIsNewerVersion(tag, localVer)) {
       const info = {
@@ -5234,9 +5235,10 @@ async function hrCheckForUpdates(force) {
         version: tag.replace(/^v/i, ''),
         url: releaseUrl,
         zipUrl,
+        body,
         checkedAt: now
       };
-      chrome.storage.local.set({ availableUpdate: info, updateCheckedAt: now }, () => void chrome.runtime.lastError);
+      chrome.storage.local.set({ availableUpdate: info, updateCheckedAt: now, dismissedUpdateTag: '' }, () => void chrome.runtime.lastError);
 
       if (st.lastNotifiedUpdateTag !== tag && chrome.notifications && typeof chrome.notifications.create === 'function') {
         chrome.notifications.create(HR_UPDATE_NOTIF_ID, {
@@ -5247,10 +5249,22 @@ async function hrCheckForUpdates(force) {
         }, () => void chrome.runtime.lastError);
         chrome.storage.local.set({ lastNotifiedUpdateTag: tag }, () => void chrome.runtime.lastError);
       }
+      return { ok: true, update: info, upToDate: false };
     } else {
       chrome.storage.local.set({ availableUpdate: null, updateCheckedAt: now }, () => void chrome.runtime.lastError);
+      return { ok: true, update: null, upToDate: true };
     }
-  } catch (_) {}
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Нет соединения' };
+  }
+}
+
+if (chrome.runtime && chrome.runtime.onMessage) {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.action !== 'checkForUpdatesNow') return;
+    hrCheckForUpdates(true).then((result) => sendResponse(result));
+    return true;
+  });
 }
 
 if (chrome.alarms && chrome.alarms.onAlarm) {

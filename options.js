@@ -816,10 +816,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     exportRulesBtn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      exportUnifiedSettings();
+      openExportPcChoiceMenu();
     });
   }
-  if (exportTableBtn) exportTableBtn.addEventListener('click', exportUnifiedSettings);
+  if (exportTableBtn) exportTableBtn.addEventListener('click', openExportPcChoiceMenu);
 
   const importFileInput = document.getElementById('import-file-input');
   const importRulesBtn = document.getElementById('import-rules-btn');
@@ -3309,26 +3309,67 @@ function initTableUI() {
       return;
     }
     const bk = resp.backup;
-    const cnt = Array.isArray(bk.highlightRules) ? bk.highlightRules.length : 0;
+    const incomingRules = Array.isArray(bk.highlightRules) ? bk.highlightRules : [];
+    const incomingGroups = Array.isArray(bk.landingGroups) ? bk.landingGroups : [];
+    const cnt = incomingRules.length;
     const formattedTs = formatBackupTimestamp(resp.updatedAt);
     const when = formattedTs ? ` от ${formattedTs}` : '';
-    if (!confirm(`Загрузить резервную копию${when} (фильтров: ${cnt})? Текущие фильтры и группы будут заменены.`)) {
-      showDbSyncStatus('Загрузка отменена', '');
-      return;
-    }
-    const toSet = {};
-    ['highlightRules', 'landingGroups', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'].forEach((k) => {
-      if (bk[k] !== undefined) toSet[k] = bk[k];
-    });
-    chrome.storage.local.set(toSet, () => {
-      if (toSet.landingSendCounts) sendCounts = toSet.landingSendCounts;
-      if (toSet.landingParseCounts) parseCounts = toSet.landingParseCounts;
-      if (toSet.landingParseCountsDate) parseCountsDate = toSet.landingParseCountsDate;
-      setBackupDirty(false);
-      restoreOptions();
-      hideBackupPicker();
-      showDbSyncStatus(`Загружено из Базы (${cnt} фильтров)${when}`, 'ok');
-    });
+    showHrChoiceMenu(
+      `Загрузка из облака${when}`,
+      `Найдено фильтров: ${cnt}. Выберите, как применить:`,
+      [
+        {
+          label: 'Заменить фильтры',
+          desc: 'Старые фильтры заменятся. Ключи и счётчики останутся.',
+          onSelect: () => {
+            chrome.storage.local.set({ highlightRules: incomingRules, landingGroups: incomingGroups }, () => {
+              setBackupDirty(false);
+              document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+              restoreOptions();
+              hideBackupPicker();
+              showDbSyncStatus(`Фильтры заменены (${cnt})${when}`, 'ok');
+            });
+          }
+        },
+        {
+          label: 'Добавить фильтры',
+          desc: 'Старые останутся, совпадающие обновятся, новые добавятся.',
+          onSelect: () => {
+            chrome.storage.local.get(['highlightRules', 'landingGroups'], (cur) => {
+              const merged = mergeFiltersWithExisting(cur.highlightRules, cur.landingGroups, incomingRules, incomingGroups);
+              chrome.storage.local.set({ highlightRules: merged.rules, landingGroups: merged.groups }, () => {
+                setBackupDirty(false);
+                document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+                restoreOptions();
+                hideBackupPicker();
+                showDbSyncStatus(`Добавлено: ${merged.added}, обновлено: ${merged.updated}`, 'ok');
+              });
+            });
+          }
+        },
+        {
+          label: 'Фильтры и настройки',
+          desc: 'Восстановить фильтры, архив, счётчики и режимы AI / DaData.',
+          onSelect: () => {
+            const toSet = {};
+            ['highlightRules', 'landingGroups', 'archivedRules', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'].forEach((k) => {
+              if (bk[k] !== undefined) toSet[k] = bk[k];
+            });
+            chrome.storage.local.set(toSet, () => {
+              if (toSet.landingSendCounts) sendCounts = toSet.landingSendCounts;
+              if (toSet.landingParseCounts) parseCounts = toSet.landingParseCounts;
+              if (toSet.landingParseCountsDate) parseCountsDate = toSet.landingParseCountsDate;
+              setBackupDirty(false);
+              document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+              restoreOptions();
+              hideBackupPicker();
+              showDbSyncStatus(`Загружено из Базы (${cnt} фильтров)${when}`, 'ok');
+            });
+          }
+        }
+      ],
+      () => showDbSyncStatus('Загрузка отменена', '')
+    );
   }
   function loadBackupSlot(slot) {
     if (dockPullBtn) dockPullBtn.classList.add('is-busy');
@@ -3346,7 +3387,7 @@ function initTableUI() {
 
   window.__pushCloudBackup = function() {
     hideBackupPicker();
-    const keys = ['highlightRules', 'landingGroups', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'];
+    const keys = ['highlightRules', 'landingGroups', 'archivedRules', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'];
     chrome.storage.local.get(keys, (data) => {
       const cntCheck = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
       if (!confirm(`Сохранить резервную копию в Базу данных (${cntCheck} фильтров)? В истории хранятся до 10 последних сохранений.`)) {
@@ -5298,12 +5339,166 @@ function restoreOptions() {
   });
 }
 
+function showHrChoiceMenu(title, subtitle, items, onCancel) {
+  const prev = document.querySelector('.hr-choice-backdrop');
+  if (prev) prev.remove();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'hr-choice-backdrop';
+  const card = document.createElement('div');
+  card.className = 'hr-choice-card';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+
+  const h = document.createElement('div');
+  h.className = 'hr-choice-title';
+  h.textContent = title;
+  card.appendChild(h);
+
+  if (subtitle) {
+    const sub = document.createElement('div');
+    sub.className = 'hr-choice-sub';
+    sub.textContent = subtitle;
+    card.appendChild(sub);
+  }
+
+  let closed = false;
+  const close = (cancelled) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    backdrop.remove();
+    if (cancelled && typeof onCancel === 'function') onCancel();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close(true);
+  };
+  document.addEventListener('keydown', onKey);
+
+  (items || []).forEach((it) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hr-choice-item';
+    const lbl = document.createElement('span');
+    lbl.className = 'hr-choice-item-label';
+    lbl.textContent = it.label;
+    btn.appendChild(lbl);
+    if (it.desc) {
+      const d = document.createElement('span');
+      d.className = 'hr-choice-item-desc';
+      d.textContent = it.desc;
+      btn.appendChild(d);
+    }
+    btn.addEventListener('click', () => {
+      close(false);
+      if (typeof it.onSelect === 'function') it.onSelect();
+    });
+    card.appendChild(btn);
+  });
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'hr-choice-cancel';
+  cancelBtn.textContent = 'Отмена';
+  cancelBtn.addEventListener('click', () => close(true));
+  card.appendChild(cancelBtn);
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close(true);
+  });
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+}
+
+function mergeFiltersWithExisting(existingRules, existingGroups, incomingRules, incomingGroups) {
+  const rules = Array.isArray(existingRules) ? existingRules.map(r => Object.assign({}, r)) : [];
+  const groups = Array.isArray(existingGroups) ? existingGroups.map(g => Object.assign({}, g)) : [];
+  const incRules = Array.isArray(incomingRules) ? incomingRules : [];
+  const incGroups = Array.isArray(incomingGroups) ? incomingGroups : [];
+  let added = 0;
+  let updated = 0;
+
+  incGroups.forEach((g) => {
+    if (!g || !g.id) return;
+    const idx = groups.findIndex(x => x && x.id === g.id);
+    if (idx >= 0) groups[idx] = Object.assign({}, g);
+    else groups.push(Object.assign({}, g));
+  });
+
+  incRules.forEach((r) => {
+    if (!r) return;
+    const idx = r.id ? rules.findIndex(x => x && x.id === r.id) : -1;
+    if (idx >= 0) {
+      rules[idx] = Object.assign({}, r);
+      updated += 1;
+    } else {
+      rules.push(Object.assign({}, r));
+      added += 1;
+    }
+  });
+  return { rules, groups, added, updated };
+}
+
+function downloadJsonFile(data, prefix) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const now = new Date();
+  const dateString = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${prefix}_${dateString}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 0);
+}
+
+function stripPersonalUrlsFromRule(rule) {
+  const clean = Object.assign({}, rule);
+  if (clean.partnerPostUrl) delete clean.partnerPostUrl;
+  if (clean.partnerSheetUrl) delete clean.partnerSheetUrl;
+  return clean;
+}
+
+function exportFiltersOnlyToPc() {
+  saveOptions();
+  chrome.storage.local.get(['highlightRules', 'landingGroups'], (data) => {
+    const cleanRules = (Array.isArray(data.highlightRules) ? data.highlightRules : []).map(stripPersonalUrlsFromRule);
+    const payload = {
+      version: 8,
+      type: 'filters-only',
+      exportDate: new Date().toISOString(),
+      highlightRules: cleanRules,
+      landingGroups: Array.isArray(data.landingGroups) ? data.landingGroups : []
+    };
+    downloadJsonFile(payload, 'hr_filters');
+  });
+}
+
+function openExportPcChoiceMenu() {
+  showHrChoiceMenu(
+    'Сохранить на ПК',
+    'Выберите, что записать в файл:',
+    [
+      {
+        label: 'Только фильтры',
+        desc: 'Для команды. Без ключей, ссылок на скрипты, архива и корзины.',
+        onSelect: () => exportFiltersOnlyToPc()
+      },
+      {
+        label: 'Всё с ключами',
+        desc: 'Полная копия для себя (фильтры, архив, ключи и ссылки).',
+        onSelect: () => exportUnifiedSettings()
+      }
+    ]
+  );
+}
+
 function exportUnifiedSettings() {
   saveOptions();
   const currentTableCfg = getCurrentTableConfig();
   chrome.storage.local.set({ tableSettings: currentTableCfg }, () => {
     chrome.storage.local.get(null, (allData) => {
       const storageDump = Object.assign({}, allData || {});
+      delete storageDump.trashedRules;
       // Подхватываем также актуальные значения полей AI и DaData, если они введены в интерфейсе
       const gToggle = document.getElementById('gemini-master-toggle');
       const gKey = document.getElementById('gemini-key-input');
@@ -5332,21 +5527,13 @@ function exportUnifiedSettings() {
         exportDate: new Date().toISOString(),
         highlightRules: storageDump.highlightRules || [],
         landingGroups: storageDump.landingGroups || [],
+        archivedRules: storageDump.archivedRules || [],
         landingEnabled: storageDump.landingEnabled !== false,
         landingAutoSubmitEnabled: storageDump.landingAutoSubmitEnabled === true,
         tableSettings: storageDump.tableSettings || currentTableCfg,
         allStorage: storageDump
       };
-      const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const now = new Date();
-      const dateString = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `kuper_backup_${dateString}.json`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 0);
+      downloadJsonFile(backupData, 'kuper_backup');
     });
   });
 }
@@ -5358,90 +5545,140 @@ function importUnifiedSettings(event) {
   reader.onload = (e) => {
     try {
       const imported = JSON.parse(e.target.result);
-      if (Array.isArray(imported)) {
-        chrome.storage.local.set({ highlightRules: imported, landingGroups: [] }, () => {
-          document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
-          restoreOptions();
-          alert('✅ Фильтры успешно загружены!');
-        });
-      } else if (imported && typeof imported === 'object') {
-        const toSet = (imported.allStorage && typeof imported.allStorage === 'object')
-          ? Object.assign({}, imported.allStorage)
-          : {};
-        if (Array.isArray(imported.highlightRules)) {
-          toSet.highlightRules = imported.highlightRules;
-          toSet.landingGroups = Array.isArray(imported.landingGroups) ? imported.landingGroups : (toSet.landingGroups || []);
-        }
-        if (typeof imported.landingEnabled === 'boolean') toSet.landingEnabled = imported.landingEnabled;
-        if (typeof imported.landingAutoSubmitEnabled === 'boolean') toSet.landingAutoSubmitEnabled = imported.landingAutoSubmitEnabled;
-        if (imported.tableSettings && typeof imported.tableSettings === 'object') toSet.tableSettings = imported.tableSettings;
-
-        chrome.storage.local.set(toSet, () => {
-          if (toSet.landingSendCounts) sendCounts = toSet.landingSendCounts;
-          if (toSet.landingPrelim) landingPrelim = toSet.landingPrelim;
-          if (toSet.landingLastByRule) landingLastByRule = toSet.landingLastByRule;
-          if (toSet.landingLastCandidate !== undefined) landingLastCandidate = toSet.landingLastCandidate;
-          if (toSet.landingLastMode) landingLastMode = toSet.landingLastMode;
-          if (toSet.landingTimeWindow) {
-            landingTimeWindow = normalizeLandingClock(toSet.landingTimeWindow);
-            paintLandingClockButton();
-          }
-
-          if (toSet.highlightRules) {
-            document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
-            restoreOptions();
-          }
-          if (toSet.tableSettings) {
-            applyTableSettingsToUI(toSet.tableSettings);
-          }
-
-          // Обновляем UI AI и DaData
-          const gToggle = document.getElementById('gemini-master-toggle');
-          const gWrap = document.getElementById('gemini-fields-wrapper');
-          const gKey = document.getElementById('gemini-key-input');
-          const gBase = document.getElementById('gemini-base-input');
-          const gModel = document.getElementById('gemini-model-select');
-          if (gToggle) {
-            gToggle.checked = toSet.geminiEnabled === true;
-            if (gWrap) gWrap.classList.toggle('disabled', !gToggle.checked);
-          }
-          if (gKey && toSet.geminiApiKey !== undefined) gKey.value = toSet.geminiApiKey || '';
-          if (gBase && toSet.geminiApiBase !== undefined) gBase.value = toSet.geminiApiBase || '';
-          if (gModel && Array.isArray(toSet.geminiModelsList)) {
-            gModel.innerHTML = '';
-            if (toSet.geminiModelsList.length === 0) {
-              gModel.innerHTML = '<option value="">Список пуст</option>';
-            } else {
-              toSet.geminiModelsList.forEach(m => {
-                const opt = document.createElement('option');
-                opt.value = m; opt.textContent = m;
-                if (m === (toSet.geminiModel || '')) opt.selected = true;
-                gModel.appendChild(opt);
-              });
-            }
-          }
-
-          const dToggle = document.getElementById('dadata-master-toggle');
-          const dWrap = document.getElementById('dadata-fields-wrapper');
-          const dKey = document.getElementById('dadata-key-input');
-          const dSecret = document.getElementById('dadata-secret-input');
-          if (dToggle) {
-            dToggle.checked = toSet.dadataEnabled !== false;
-            if (dWrap) dWrap.classList.toggle('disabled', !dToggle.checked);
-          }
-          if (toSet.dadataMode) {
-            const radio = document.querySelector(`input[name="dadata-mode"][value="${toSet.dadataMode}"]`);
-            if (radio) radio.checked = true;
-          }
-          if (dKey && toSet.dadataKey !== undefined) dKey.value = toSet.dadataKey || '';
-          if (dSecret && toSet.dadataSecret !== undefined) dSecret.value = toSet.dadataSecret || '';
-          updateStats();
-
-          alert('✅ Все настройки расширения успешно загружены!');
-        });
-      } else {
+      const isArrayFormat = Array.isArray(imported);
+      const isObjFormat = !isArrayFormat && imported && typeof imported === 'object';
+      if (!isArrayFormat && !isObjFormat) {
         alert('❌ Некорректный формат файла бэкапа.');
+        return;
       }
+      const isFullBackup = isObjFormat && imported.allStorage && typeof imported.allStorage === 'object';
+      const incomingRules = isArrayFormat
+        ? imported
+        : (Array.isArray(imported.highlightRules)
+          ? imported.highlightRules
+          : (isFullBackup && Array.isArray(imported.allStorage.highlightRules) ? imported.allStorage.highlightRules : []));
+      const incomingGroups = isArrayFormat
+        ? []
+        : (Array.isArray(imported.landingGroups)
+          ? imported.landingGroups
+          : (isFullBackup && Array.isArray(imported.allStorage.landingGroups) ? imported.allStorage.landingGroups : []));
+
+      const menuItems = [
+        {
+          label: 'Заменить фильтры',
+          desc: 'Старые фильтры удалятся, поставятся новые. Ключи и ссылки останутся.',
+          onSelect: () => {
+            chrome.storage.local.set({ highlightRules: incomingRules, landingGroups: incomingGroups }, () => {
+              document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+              restoreOptions();
+              alert(`✅ Фильтры заменены (${incomingRules.length}). Ключи и ссылки сохранены.`);
+            });
+          }
+        },
+        {
+          label: 'Добавить фильтры',
+          desc: 'Старые останутся, совпадающие обновятся, новые добавятся. Ключи не трогаются.',
+          onSelect: () => {
+            chrome.storage.local.get(['highlightRules', 'landingGroups'], (cur) => {
+              const merged = mergeFiltersWithExisting(cur.highlightRules, cur.landingGroups, incomingRules, incomingGroups);
+              chrome.storage.local.set({ highlightRules: merged.rules, landingGroups: merged.groups }, () => {
+                document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+                restoreOptions();
+                alert(`✅ Добавлено: ${merged.added}, обновлено: ${merged.updated}.`);
+              });
+            });
+          }
+        }
+      ];
+
+      if (isFullBackup) {
+        menuItems.push({
+          label: 'Восстановить всё',
+          desc: 'Заменить всё из файла: фильтры, архив, ключи, токены и ссылки.',
+          onSelect: () => {
+            const toSet = Object.assign({}, imported.allStorage);
+            delete toSet.trashedRules;
+            if (Array.isArray(imported.highlightRules)) {
+              toSet.highlightRules = imported.highlightRules;
+              toSet.landingGroups = Array.isArray(imported.landingGroups) ? imported.landingGroups : (toSet.landingGroups || []);
+            }
+            if (Array.isArray(imported.archivedRules)) toSet.archivedRules = imported.archivedRules;
+            if (typeof imported.landingEnabled === 'boolean') toSet.landingEnabled = imported.landingEnabled;
+            if (typeof imported.landingAutoSubmitEnabled === 'boolean') toSet.landingAutoSubmitEnabled = imported.landingAutoSubmitEnabled;
+            if (imported.tableSettings && typeof imported.tableSettings === 'object') toSet.tableSettings = imported.tableSettings;
+
+            chrome.storage.local.set(toSet, () => {
+              if (toSet.landingSendCounts) sendCounts = toSet.landingSendCounts;
+              if (toSet.landingPrelim) landingPrelim = toSet.landingPrelim;
+              if (toSet.landingLastByRule) landingLastByRule = toSet.landingLastByRule;
+              if (toSet.landingLastCandidate !== undefined) landingLastCandidate = toSet.landingLastCandidate;
+              if (toSet.landingLastMode) landingLastMode = toSet.landingLastMode;
+              if (toSet.landingTimeWindow) {
+                landingTimeWindow = normalizeLandingClock(toSet.landingTimeWindow);
+                paintLandingClockButton();
+              }
+
+              if (toSet.highlightRules) {
+                document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+                restoreOptions();
+              }
+              if (toSet.tableSettings) {
+                applyTableSettingsToUI(toSet.tableSettings);
+              }
+
+              // Обновляем UI AI и DaData
+              const gToggle = document.getElementById('gemini-master-toggle');
+              const gWrap = document.getElementById('gemini-fields-wrapper');
+              const gKey = document.getElementById('gemini-key-input');
+              const gBase = document.getElementById('gemini-base-input');
+              const gModel = document.getElementById('gemini-model-select');
+              if (gToggle) {
+                gToggle.checked = toSet.geminiEnabled === true;
+                if (gWrap) gWrap.classList.toggle('disabled', !gToggle.checked);
+              }
+              if (gKey && toSet.geminiApiKey !== undefined) gKey.value = toSet.geminiApiKey || '';
+              if (gBase && toSet.geminiApiBase !== undefined) gBase.value = toSet.geminiApiBase || '';
+              if (gModel && Array.isArray(toSet.geminiModelsList)) {
+                gModel.innerHTML = '';
+                if (toSet.geminiModelsList.length === 0) {
+                  gModel.innerHTML = '<option value="">Список пуст</option>';
+                } else {
+                  toSet.geminiModelsList.forEach(m => {
+                    const opt = document.createElement('option');
+                    opt.value = m; opt.textContent = m;
+                    if (m === (toSet.geminiModel || '')) opt.selected = true;
+                    gModel.appendChild(opt);
+                  });
+                }
+              }
+
+              const dToggle = document.getElementById('dadata-master-toggle');
+              const dWrap = document.getElementById('dadata-fields-wrapper');
+              const dKey = document.getElementById('dadata-key-input');
+              const dSecret = document.getElementById('dadata-secret-input');
+              if (dToggle) {
+                dToggle.checked = toSet.dadataEnabled !== false;
+                if (dWrap) dWrap.classList.toggle('disabled', !dToggle.checked);
+              }
+              if (toSet.dadataMode) {
+                const radio = document.querySelector(`input[name="dadata-mode"][value="${toSet.dadataMode}"]`);
+                if (radio) radio.checked = true;
+              }
+              if (dKey && toSet.dadataKey !== undefined) dKey.value = toSet.dadataKey || '';
+              if (dSecret && toSet.dadataSecret !== undefined) dSecret.value = toSet.dadataSecret || '';
+              updateStats();
+
+              alert('✅ Все настройки расширения успешно загружены!');
+            });
+          }
+        });
+      }
+
+      showHrChoiceMenu(
+        'Загрузка с ПК',
+        `${isFullBackup ? 'Полный бэкап' : 'Только фильтры'} · фильтров в файле: ${incomingRules.length}`,
+        menuItems
+      );
     } catch (err) {
       alert('❌ Ошибка чтения файла JSON: ' + err.message);
     }

@@ -98,34 +98,64 @@
     return false;
   }
 
-  function renderUpdateBanner() {
+  function syncUpdateToastVisibility() {
+    var toast = document.getElementById('hr-update-toast');
+    if (!toast) return;
+    var undo = document.getElementById('undo-delete-toast');
+    var undoVisible = !!(undo && !undo.hidden);
+    toast.style.visibility = undoVisible ? 'hidden' : 'visible';
+  }
+
+  function renderUpdateToast(forceShow) {
     if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local || !chrome.runtime || !chrome.runtime.getManifest) return;
     chrome.storage.local.get(['availableUpdate', 'dismissedUpdateTag'], function (st) {
       if (chrome.runtime.lastError) return;
-      var existing = document.getElementById('hr-update-banner');
+      var existing = document.getElementById('hr-update-toast');
       var info = st && st.availableUpdate;
       var localVer = chrome.runtime.getManifest().version || '0';
-      if (!info || !info.tag || !isNewerVer(info.tag, localVer) || st.dismissedUpdateTag === info.tag) {
+      var verBtn = document.getElementById('hr-version-btn');
+      var hasNew = !!(info && info.tag && isNewerVer(info.tag, localVer));
+      if (verBtn) {
+        verBtn.classList.toggle('is-update', hasNew);
+      }
+      if (!hasNew || (!forceShow && st.dismissedUpdateTag === info.tag)) {
         if (existing) existing.remove();
         return;
       }
-      if (existing) return;
-      var scrollArea = document.querySelector('.content-scrollable');
-      if (!scrollArea || !scrollArea.parentNode) return;
-      var bar = document.createElement('div');
-      bar.id = 'hr-update-banner';
-      bar.className = 'hr-update-banner';
-      bar.setAttribute('role', 'status');
+      if (existing) {
+        existing.remove();
+      }
+      var toast = document.createElement('div');
+      toast.id = 'hr-update-toast';
+      toast.className = 'hr-update-toast';
+      toast.setAttribute('role', 'status');
+
+      var notes = document.createElement('div');
+      notes.className = 'hr-update-notes-body';
+      notes.hidden = true;
+      notes.textContent = info.body || 'Описание изменений не указано.';
+
+      var row = document.createElement('div');
+      row.className = 'hr-update-toast-row';
 
       var txt = document.createElement('span');
-      txt.className = 'hr-update-banner-text';
+      txt.className = 'hr-update-toast-text';
       txt.textContent = 'Доступно обновление ' + info.tag;
 
       var actions = document.createElement('div');
-      actions.className = 'hr-update-banner-actions';
+      actions.className = 'hr-update-toast-actions';
+
+      var notesBtn = document.createElement('button');
+      notesBtn.type = 'button';
+      notesBtn.className = 'hr-update-notes-btn';
+      notesBtn.textContent = 'Что нового';
+      notesBtn.addEventListener('click', function () {
+        notes.hidden = !notes.hidden;
+        notesBtn.textContent = notes.hidden ? 'Что нового' : 'Скрыть';
+      });
 
       var link = document.createElement('a');
-      link.className = 'hr-update-banner-link';
+      link.className = 'hr-update-dl-link';
       link.href = info.url || 'https://github.com/C1ickbate/hr-highlighter-pro/releases/latest';
       link.target = '_blank';
       link.rel = 'noopener';
@@ -133,28 +163,80 @@
 
       var close = document.createElement('button');
       close.type = 'button';
-      close.className = 'hr-update-banner-close';
+      close.className = 'hr-update-close-btn';
       close.setAttribute('aria-label', 'Скрыть уведомление об обновлении');
       close.textContent = '×';
       close.addEventListener('click', function () {
         chrome.storage.local.set({ dismissedUpdateTag: info.tag }, function () {
           void chrome.runtime.lastError;
         });
-        bar.remove();
+        toast.remove();
       });
 
+      actions.appendChild(notesBtn);
       actions.appendChild(link);
       actions.appendChild(close);
-      bar.appendChild(txt);
-      bar.appendChild(actions);
-      scrollArea.parentNode.insertBefore(bar, scrollArea);
+      row.appendChild(txt);
+      row.appendChild(actions);
+      toast.appendChild(notes);
+      toast.appendChild(row);
+      document.body.appendChild(toast);
+      syncUpdateToastVisibility();
+    });
+  }
+
+  function initVersionButton() {
+    var btn = document.getElementById('hr-version-btn');
+    if (!btn || typeof chrome === 'undefined' || !chrome.runtime) return;
+    var ver = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '';
+    var defaultLabel = ver ? 'v' + ver : btn.textContent;
+    btn.textContent = defaultLabel;
+    var resetTimer = null;
+
+    btn.addEventListener('click', function () {
+      if (btn.classList.contains('is-checking')) return;
+      clearTimeout(resetTimer);
+      btn.classList.remove('is-ok', 'is-err');
+      btn.classList.add('is-checking');
+      btn.textContent = 'Проверяю…';
+
+      chrome.runtime.sendMessage({ action: 'checkForUpdatesNow' }, function (resp) {
+        btn.classList.remove('is-checking');
+        if (chrome.runtime.lastError || !resp || !resp.ok) {
+          btn.classList.add('is-err');
+          btn.textContent = 'Ошибка';
+          resetTimer = setTimeout(function () {
+            btn.classList.remove('is-err');
+            btn.textContent = defaultLabel;
+          }, 2500);
+          return;
+        }
+        if (resp.update) {
+          btn.classList.add('is-update');
+          btn.textContent = defaultLabel;
+          renderUpdateToast(true);
+        } else {
+          btn.classList.add('is-ok');
+          btn.textContent = 'Актуально';
+          resetTimer = setTimeout(function () {
+            btn.classList.remove('is-ok');
+            btn.textContent = defaultLabel;
+          }, 2500);
+        }
+      });
     });
   }
 
   function init() {
     convertAllDock();
     fixA11y();
-    renderUpdateBanner();
+    initVersionButton();
+    renderUpdateToast(false);
+
+    var undoEl = document.getElementById('undo-delete-toast');
+    if (undoEl) {
+      new MutationObserver(syncUpdateToastVisibility).observe(undoEl, { attributes: true, attributeFilter: ['hidden'] });
+    }
 
     // Когда options.js меняет title кнопки панели — снова превращаем в быструю подсказку
     new MutationObserver(function (list) {

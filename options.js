@@ -3757,18 +3757,25 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
       </button>
       <input type="text" class="rule-name" placeholder="Название фильтра" value="${escLastHtml(name)}">
       <div class="rule-badges-col"><span class="rule-parse-badge" hidden></span><span class="rule-limit-badge" hidden></span><span class="rule-forecast-badge" hidden></span></div>
-      <button type="button" class="duplicate-rule-btn" title="Дублировать фильтр">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-      </button>
       <button type="button" class="save-rule-btn" title="Сохранить изменения">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
       </button>
-      <button type="button" class="archive-rule-btn" title="В архив">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>
-      </button>
-      <button type="button" class="delete-rule-btn" title="Удалить фильтр">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-      </button>
+      <div class="hr-more-wrap">
+        <div class="hr-more-tray">
+          <button type="button" class="duplicate-rule-btn" title="Дублировать фильтр">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+          <button type="button" class="archive-rule-btn" title="В архив">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>
+          </button>
+          <button type="button" class="delete-rule-btn" title="Удалить фильтр">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+          </button>
+        </div>
+        <button type="button" class="hr-more-btn" title="Ещё действия (дублировать, в архив, удалить)" aria-label="Ещё действия">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+        </button>
+      </div>
       <label class="switch" title="Включить/Выключить фильтр">
         <input type="checkbox" class="rule-active" ${effectiveActive ? 'checked' : ''}>
         <span class="slider"></span>
@@ -4222,6 +4229,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
         rateLimit: limitNumber((div.querySelector('.rule-rate-limit') || {}).value)
       };
       const dupEl = addRuleDOM(clonedRule, div, true);
+      div.classList.remove('is-more-open');
       saveOptions();
       refreshAllMultiSelects();
       if (dupEl) {
@@ -4237,9 +4245,20 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     }
   });
 
+  const ruleMoreBtn = div.querySelector('.hr-more-btn');
+  if (ruleMoreBtn) {
+    ruleMoreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !div.classList.contains('is-more-open');
+      closeAllMoreTrays(div);
+      div.classList.toggle('is-more-open', willOpen);
+    });
+  }
+
   const archBtn = div.querySelector('.archive-rule-btn');
   if (archBtn) {
     archBtn.addEventListener('click', () => {
+      div.classList.remove('is-more-open');
       const id = div.dataset.ruleId;
       const snapshot = serializeRuleElement(div);
       if (!snapshot) return;
@@ -4261,6 +4280,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   }
 
   div.querySelector('.delete-rule-btn').addEventListener('click', () => {
+    div.classList.remove('is-more-open');
     const id = div.dataset.ruleId;
     const ruleTitle = (div.querySelector('.rule-name') && div.querySelector('.rule-name').value.trim()) || 'Без названия';
     const parentNode = div.parentNode;
@@ -4928,7 +4948,69 @@ function createGroupCaption(group) {
   handle.className = 'drag-handle';
   handle.title = 'Переместить группу';
   handle.innerHTML = GROUP_GRIP;
-  if (groupSwitch) face.append(toggle, titleBtn, groupDistBtn, groupSwitch, handle);
+
+  const MORE_DOTS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>';
+  const ARCHIVE_BOX_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>';
+  const TRASH_BIN_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+
+  const buildGroupMoreWrap = () => {
+    const wrap = document.createElement('div');
+    wrap.className = 'hr-more-wrap';
+    const tray = document.createElement('div');
+    tray.className = 'hr-more-tray';
+    const gArch = document.createElement('button');
+    gArch.type = 'button';
+    gArch.className = 'group-archive-btn';
+    gArch.title = 'В архив целиком (вместе с фильтрами группы)';
+    gArch.innerHTML = ARCHIVE_BOX_SVG;
+    gArch.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cap.classList.remove('is-more-open');
+      archiveGroupCaption(cap);
+    });
+    const gDel = document.createElement('button');
+    gDel.type = 'button';
+    gDel.className = 'group-delete-btn';
+    gDel.title = 'Удалить группу (фильтры останутся в «БЕЗ ГРУППЫ»)';
+    gDel.innerHTML = TRASH_BIN_SVG;
+    gDel.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cap.classList.remove('is-more-open');
+      showHrChoiceMenu(
+        'Удалить группу?',
+        'Сама группа удалится, а её фильтры останутся в разделе «БЕЗ ГРУППЫ».',
+        [
+          {
+            label: 'Удалить только группу',
+            desc: 'Перенести фильтры в «БЕЗ ГРУППЫ» и удалить заголовок.',
+            onSelect: () => deleteGroupCaption(cap)
+          },
+          {
+            label: 'Отправить в Архив целиком',
+            desc: 'Скрыть группу вместе со всеми её фильтрами в Архив.',
+            onSelect: () => archiveGroupCaption(cap)
+          }
+        ]
+      );
+    });
+    tray.append(gArch, gDel);
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'hr-more-btn';
+    moreBtn.title = 'Действия с группой (в архив, удалить)';
+    moreBtn.setAttribute('aria-label', 'Действия с группой');
+    moreBtn.innerHTML = MORE_DOTS_SVG;
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !cap.classList.contains('is-more-open');
+      closeAllMoreTrays(cap);
+      cap.classList.toggle('is-more-open', willOpen);
+    });
+    wrap.append(tray, moreBtn);
+    return wrap;
+  };
+
+  if (groupSwitch) face.append(toggle, titleBtn, groupDistBtn, buildGroupMoreWrap(), groupSwitch, handle);
   else face.append(toggle, titleBtn, handle);
   cap.appendChild(face);
   toggle.addEventListener('click', (e) => {
@@ -4962,28 +5044,24 @@ function createGroupCaption(group) {
   saveGroupBtn.className = 'group-save-btn';
   saveGroupBtn.title = 'Сохранить название группы';
   saveGroupBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>';
-  const del = document.createElement('button');
-  del.type = 'button';
-  del.className = 'group-delete-btn';
-  del.title = 'Удалить группу';
-  del.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
   const editHandle = document.createElement('button');
   editHandle.type = 'button';
   editHandle.className = 'drag-handle';
   editHandle.title = 'Переместить группу';
   editHandle.innerHTML = GROUP_GRIP;
-  edit.append(editToggle, input, saveGroupBtn, del, editHandle);
+  edit.append(editToggle, input, saveGroupBtn, buildGroupMoreWrap(), editHandle);
   cap.appendChild(edit);
   saveGroupBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const nextName = input.value.trim() || cap.dataset.groupName || 'Группа';
     cap.dataset.groupName = nextName;
-    titleBtn.textContent = nextName;
-    cap.classList.remove('editing');
+    titleEl.textContent = nextName;
+    cap.classList.remove('editing', 'is-more-open');
     saveOptions();
   });
 
   titleBtn.addEventListener('click', () => {
+    cap.classList.remove('is-more-open');
     cap.classList.toggle('editing');
     if (cap.classList.contains('editing')) {
       input.focus();
@@ -4999,12 +5077,53 @@ function createGroupCaption(group) {
     titleEl.textContent = name;
     saveOptions();
   });
-  del.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (!confirm('Удалить группу? Фильтры останутся в «БЕЗ ГРУППЫ».')) return;
-    deleteGroupCaption(cap);
-  });
   return cap;
+}
+
+function closeAllMoreTrays(exceptEl) {
+  document.querySelectorAll('#rules-container .is-more-open').forEach((el) => {
+    if (el !== exceptEl) el.classList.remove('is-more-open');
+  });
+}
+
+function archiveGroupCaption(cap) {
+  if (!cap || cap.classList.contains('is-sink')) return;
+  const groupId = cap.dataset.groupId || newItemId();
+  const nameInput = cap.querySelector('.group-name-input');
+  const titleSpan = cap.querySelector('.group-title');
+  const groupName = (nameInput && nameInput.value.trim()) || (titleSpan && titleSpan.textContent.trim()) || 'Группа';
+  const distMode = cap.dataset.distMode === 'balanced' ? 'balanced' : 'order';
+  const ruleEls = sectionRules(cap);
+  const rulesSnap = ruleEls.map((el) => {
+    const s = serializeRuleElement(el);
+    if (s) s.groupId = groupId;
+    return s;
+  }).filter(Boolean);
+
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const groupEntry = {
+    kind: 'group',
+    id: 'grp_arch_' + groupId + '_' + Date.now(),
+    groupId,
+    name: groupName,
+    distributionMode: distMode,
+    rules: rulesSnap,
+    archivedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+  };
+
+  ruleEls.forEach((el) => el.remove());
+  cap.remove();
+  saveOptions();
+  refreshAllMultiSelects();
+  saveOptionsView();
+  chrome.storage.local.get(['archivedRules'], (res) => {
+    const prev = Array.isArray(res && res.archivedRules) ? res.archivedRules : [];
+    const nextArchive = [groupEntry].concat(prev.filter(x => x && x.id !== groupEntry.id));
+    chrome.storage.local.set({ archivedRules: nextArchive }, () => {
+      if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
+    });
+  });
 }
 
 function ensureSink() {
@@ -5450,12 +5569,30 @@ function restoreOptions() {
       window.__hrPendingRestoreFocusId = '';
       const targetEl = document.querySelector(`#rules-container .rule[data-rule-id="${CSS.escape(focusId)}"]`);
       if (targetEl) {
+        let prev = targetEl.previousElementSibling;
+        while (prev && !prev.classList.contains('group-caption')) prev = prev.previousElementSibling;
+        if (prev && prev.classList.contains('collapsed')) {
+          setGroupCollapsed(prev, false);
+        }
         targetEl.classList.remove('collapsed');
         saveOptionsView();
         layoutRulesMasonry();
         targetEl.classList.add('hr-just-restored');
         targetEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
         setTimeout(() => targetEl.classList.remove('hr-just-restored'), 1800);
+      }
+    }
+    if (window.__hrPendingRestoreGroupId) {
+      const gId = window.__hrPendingRestoreGroupId;
+      window.__hrPendingRestoreGroupId = '';
+      const capEl = document.querySelector(`#rules-container .group-caption[data-group-id="${CSS.escape(gId)}"]`);
+      if (capEl) {
+        if (capEl.classList.contains('collapsed')) setGroupCollapsed(capEl, false);
+        saveOptionsView();
+        layoutRulesMasonry();
+        capEl.classList.add('hr-just-restored');
+        capEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        setTimeout(() => capEl.classList.remove('hr-just-restored'), 1800);
       }
     }
   });
@@ -6941,18 +7078,70 @@ function syncHubResumeBanner() {
   window.__closeHrDrawer = closeHrDrawer;
 
   document.addEventListener('click', (e) => {
+    if (!e.target.closest('.hr-more-wrap')) {
+      closeAllMoreTrays(null);
+    }
     if (!drawerEl || drawerEl.hidden) return;
     if (e.target.closest('#hr-drawer-popover') || e.target.closest('#dock-archive-btn') || e.target.closest('#dock-trash-btn')) return;
     closeHrDrawer();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && drawerEl && !drawerEl.hidden) closeHrDrawer();
+    if (e.key === 'Escape') {
+      closeAllMoreTrays(null);
+      if (drawerEl && !drawerEl.hidden) closeHrDrawer();
+    }
   });
 
-  function formatRulePreview(rule, mode) {
-    const sets = (Array.isArray(rule && rule.sets) && rule.sets.length)
+  function pluralFiltersRu(n) {
+    const abs = Math.abs(Number(n) || 0);
+    const mod100 = abs % 100;
+    const mod10 = abs % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${abs} фильтров`;
+    if (mod10 === 1) return `${abs} фильтр`;
+    if (mod10 >= 2 && mod10 <= 4) return `${abs} фильтра`;
+    return `${abs} фильтров`;
+  }
+
+  function formatRulePreview(item, mode) {
+    const roleMap = { cart: 'Сборщик', car: 'Водитель', bike: 'Вело', walker: 'Пеший' };
+    const genderMap = { male: 'М', female: 'Ж' };
+    const fromArchNote = (mode === 'trash' && item && item.fromArchive)
+      ? `<div class="hr-drawer-origin-note">${item.kind === 'group' ? 'Удалена' : 'Удалён'} из Архива — при нажатии «Вернуть» переместится обратно в Архив.</div>`
+      : '';
+
+    if (item && item.kind === 'group') {
+      const gRules = Array.isArray(item.rules) ? item.rules : [];
+      const dateVal = mode === 'trash' ? item.deletedAt : item.archivedAt;
+      const dateLabel = mode === 'trash' ? 'Удалена' : 'В архиве с';
+      const distText = item.distributionMode === 'balanced' ? 'Равномерно' : 'По порядку';
+      const rulesHtml = gRules.length
+        ? `<div class="hr-drawer-group-rules">${gRules.map((r) => {
+            const rSets = (Array.isArray(r && r.sets) && r.sets.length) ? r.sets : [{ roles: (r && r.roles) || [], cities: (r && r.cities) || [] }];
+            const rRoles = [];
+            const rCities = [];
+            rSets.forEach((s) => {
+              (Array.isArray(s && s.roles) ? s.roles : []).forEach((x) => { if (!rRoles.includes(x)) rRoles.push(x); });
+              (Array.isArray(s && s.cities) ? s.cities : []).forEach((x) => { if (x && !rCities.includes(x)) rCities.push(x); });
+            });
+            const metaParts = [];
+            if (rRoles.length) metaParts.push(rRoles.map(k => roleMap[k] || k).join(', '));
+            if (rCities.length) metaParts.push(`${rCities.length} гор.`);
+            return `<div class="hr-drawer-group-rule-item"><span class="hr-drawer-dot" style="background:${escLastHtml((r && r.color) || '#64748b')}"></span><span class="hr-drawer-group-rule-name">${escLastHtml((r && r.name) || 'Без названия')}</span><span class="hr-drawer-group-rule-meta">${escLastHtml(metaParts.join(' · '))}</span></div>`;
+          }).join('')}</div>`
+        : '<div>В группе не было фильтров</div>';
+      return [
+        fromArchNote,
+        dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
+        `<div><span class="hr-drawer-row-label">Распределение:</span> ${distText}</div>`,
+        `<div><span class="hr-drawer-row-label">Состав (${pluralFiltersRu(gRules.length)}):</span></div>`,
+        rulesHtml
+      ].filter(Boolean).join('');
+    }
+
+    const rule = item || {};
+    const sets = (Array.isArray(rule.sets) && rule.sets.length)
       ? rule.sets
-      : [{ roles: (rule && rule.roles) || [], genders: (rule && rule.genders) || [], cities: (rule && rule.cities) || [], texts: (rule && rule.texts) || [] }];
+      : [{ roles: rule.roles || [], genders: rule.genders || [], cities: rule.cities || [], texts: rule.texts || [] }];
     const roles = [];
     const genders = [];
     const cities = [];
@@ -6963,19 +7152,19 @@ function syncHubResumeBanner() {
       (Array.isArray(s && s.cities) ? s.cities : []).forEach((x) => { if (x && !cities.includes(x)) cities.push(x); });
       (Array.isArray(s && s.texts) ? s.texts : []).forEach((x) => { if (x && !texts.includes(x)) texts.push(x); });
     });
-    const roleMap = { cart: 'Сборщик', car: 'Водитель', bike: 'Вело', walker: 'Пеший' };
-    const genderMap = { male: 'М', female: 'Ж' };
     const dateVal = mode === 'trash' ? rule.deletedAt : rule.archivedAt;
     const dateLabel = mode === 'trash' ? 'Удалён' : 'В архиве с';
-    const displayLink = (rule && (rule.landingLink || rule.link)) || '';
-    return [
+    const displayLink = rule.landingLink || rule.link || '';
+    const bodyHtml = [
+      fromArchNote,
       dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
       displayLink ? `<div><span class="hr-drawer-row-label">Ссылка:</span> ${escLastHtml(displayLink)}</div>` : '',
       roles.length ? `<div><span class="hr-drawer-row-label">Роли:</span> ${escLastHtml(roles.map(r => roleMap[r] || r).join(', '))}</div>` : '',
       genders.length ? `<div><span class="hr-drawer-row-label">Пол:</span> ${escLastHtml(genders.map(g => genderMap[g] || g).join(', '))}</div>` : '',
       texts.length ? `<div><span class="hr-drawer-row-label">Этап:</span> ${escLastHtml(texts.join(', '))}</div>` : '',
       cities.length ? `<div><span class="hr-drawer-row-label">Города (${cities.length}):</span></div><div class="hr-drawer-cities">${escLastHtml(cities.join('\n'))}</div>` : ''
-    ].filter(Boolean).join('') || '<div>Пустой фильтр</div>';
+    ].filter(Boolean).join('');
+    return bodyHtml || '<div>Пустой фильтр</div>';
   }
 
   function renderDrawer(mode) {
@@ -6996,7 +7185,10 @@ function syncHubResumeBanner() {
         return;
       }
 
-      items.forEach((rule) => {
+      items.forEach((item) => {
+        if (!item) return;
+        const isGroup = item.kind === 'group';
+        const isFromArchive = mode === 'trash' && !!item.fromArchive;
         const card = document.createElement('div');
         card.className = 'hr-drawer-card';
 
@@ -7007,26 +7199,89 @@ function syncHubResumeBanner() {
         chevron.className = 'hr-drawer-chevron';
         chevron.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
 
-        const dot = document.createElement('span');
-        dot.className = 'hr-drawer-dot';
-        dot.style.background = rule.color || '#64748b';
+        let leadIcon;
+        if (isGroup) {
+          leadIcon = document.createElement('span');
+          leadIcon.className = 'hr-drawer-folder-icon';
+          leadIcon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+        } else {
+          leadIcon = document.createElement('span');
+          leadIcon.className = 'hr-drawer-dot';
+          leadIcon.style.background = item.color || '#64748b';
+        }
 
         const name = document.createElement('span');
         name.className = 'hr-drawer-name';
-        name.textContent = rule.name || 'Без названия';
+        name.textContent = item.name || (isGroup ? 'Группа' : 'Без названия');
+
+        head.append(chevron, leadIcon, name);
+
+        if (isGroup) {
+          const cntPill = document.createElement('span');
+          cntPill.className = 'hr-drawer-pill';
+          cntPill.textContent = pluralFiltersRu(Array.isArray(item.rules) ? item.rules.length : 0);
+          head.appendChild(cntPill);
+        }
+
+        if (isFromArchive) {
+          const originPill = document.createElement('span');
+          originPill.className = 'hr-drawer-pill is-from-archive';
+          originPill.title = 'Удалён из Архива — при нажатии «Вернуть» переместится обратно в Архив';
+          originPill.textContent = 'Из архива';
+          head.appendChild(originPill);
+        }
+
+        const actionsWrap = document.createElement('div');
+        actionsWrap.className = 'hr-drawer-card-actions';
 
         const restoreBtn = document.createElement('button');
         restoreBtn.type = 'button';
         restoreBtn.className = 'hr-drawer-restore-btn';
         restoreBtn.textContent = 'Вернуть';
+        if (isFromArchive) {
+          restoreBtn.title = 'Вернуть обратно в Архив';
+        }
+        actionsWrap.appendChild(restoreBtn);
+
+        let delFromArchBtn = null;
+        if (mode === 'archive') {
+          delFromArchBtn = document.createElement('button');
+          delFromArchBtn.type = 'button';
+          delFromArchBtn.className = 'hr-drawer-del-btn';
+          delFromArchBtn.title = 'Удалить в Корзину';
+          delFromArchBtn.setAttribute('aria-label', 'Удалить в Корзину');
+          delFromArchBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+          delFromArchBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            chrome.storage.local.get(['archivedRules', 'trashedRules'], (st) => {
+              const archList = Array.isArray(st.archivedRules) ? st.archivedRules : [];
+              const trashList = Array.isArray(st.trashedRules) ? st.trashedRules : [];
+              const nextArch = archList.filter(x => x && x.id !== item.id);
+              const now = new Date();
+              const pad = n => String(n).padStart(2, '0');
+              const trashedCopy = Object.assign({}, item, {
+                fromArchive: true,
+                deletedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+              });
+              const nextTrash = [trashedCopy].concat(trashList.filter(x => x && x.id !== item.id)).slice(0, 10);
+              chrome.storage.local.set({ archivedRules: nextArch, trashedRules: nextTrash }, () => {
+                syncHrDrawerBadges();
+                renderDrawer('archive');
+              });
+            });
+          });
+          actionsWrap.appendChild(delFromArchBtn);
+        }
+
+        head.appendChild(actionsWrap);
 
         const body = document.createElement('div');
         body.className = 'hr-drawer-card-body';
         body.hidden = true;
-        body.innerHTML = formatRulePreview(rule, mode);
+        body.innerHTML = formatRulePreview(item, mode);
 
         head.addEventListener('click', (ev) => {
-          if (ev.target === restoreBtn) return;
+          if (ev.target.closest('.hr-drawer-card-actions')) return;
           const willOpen = body.hidden;
           drawerListEl.querySelectorAll('.hr-drawer-card').forEach((c) => {
             c.classList.remove('is-open');
@@ -7042,12 +7297,83 @@ function syncHubResumeBanner() {
 
         restoreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+
+          // 1. Элемент удалён из Архива -> возвращаем обратно в Архив
+          if (isFromArchive) {
+            chrome.storage.local.get(['trashedRules', 'archivedRules'], (st) => {
+              const trashList = Array.isArray(st.trashedRules) ? st.trashedRules : [];
+              const archList = Array.isArray(st.archivedRules) ? st.archivedRules : [];
+              const nextTrash = trashList.filter(x => x && x.id !== item.id);
+              const backItem = Object.assign({}, item);
+              delete backItem.deletedAt;
+              delete backItem.fromArchive;
+              if (!backItem.archivedAt) {
+                const now = new Date();
+                const pad = n => String(n).padStart(2, '0');
+                backItem.archivedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+              }
+              const nextArch = [backItem].concat(archList.filter(x => x && x.id !== backItem.id));
+              chrome.storage.local.set({ trashedRules: nextTrash, archivedRules: nextArch }, () => {
+                syncHrDrawerBadges();
+                renderDrawer('trash');
+              });
+            });
+            return;
+          }
+
+          // 2. Возврат целой группы в основной список
+          if (isGroup) {
+            chrome.storage.local.get(['highlightRules', 'landingGroups', storageKey], (st) => {
+              const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
+              const nextList = list.filter(x => x && x.id !== item.id);
+              const mainGroups = Array.isArray(st.landingGroups) ? st.landingGroups.slice() : [];
+              const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
+
+              let targetGroupId = item.groupId || newItemId();
+              if (mainGroups.some(g => g && g.id === targetGroupId)) {
+                targetGroupId = newItemId();
+              }
+              const gObj = { id: targetGroupId, name: item.name || 'Группа' };
+              if (item.distributionMode === 'balanced') gObj.distributionMode = 'balanced';
+              const sinkIdx = mainGroups.findIndex(g => g && g.id === SINK_GROUP_ID);
+              if (sinkIdx >= 0) mainGroups.splice(sinkIdx, 0, gObj);
+              else mainGroups.push(gObj);
+
+              const gRules = Array.isArray(item.rules) ? item.rules : [];
+              gRules.forEach((r) => {
+                if (!r) return;
+                const cleanRule = Object.assign({}, r, { groupId: targetGroupId });
+                delete cleanRule.deletedAt;
+                delete cleanRule.archivedAt;
+                delete cleanRule.fromArchive;
+                delete cleanRule.collapsed;
+                if (!cleanRule.id || mainRules.some(mr => mr && mr.id === cleanRule.id)) {
+                  cleanRule.id = newItemId();
+                }
+                mainRules.push(cleanRule);
+              });
+
+              const payload = { highlightRules: mainRules, landingGroups: mainGroups };
+              payload[storageKey] = nextList;
+              window.__hrPendingRestoreGroupId = targetGroupId;
+              chrome.storage.local.set(payload, () => {
+                syncHrDrawerBadges();
+                closeHrDrawer();
+                document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+                restoreOptions();
+              });
+            });
+            return;
+          }
+
+          // 3. Возврат одиночного фильтра в основной список
           chrome.storage.local.get(['highlightRules', storageKey], (st) => {
             const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
-            const nextList = list.filter(r => r && r.id !== rule.id);
-            const cleanRule = Object.assign({}, rule);
+            const nextList = list.filter(r => r && r.id !== item.id);
+            const cleanRule = Object.assign({}, item);
             delete cleanRule.deletedAt;
             delete cleanRule.archivedAt;
+            delete cleanRule.fromArchive;
             delete cleanRule.collapsed;
             const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
             if (!cleanRule.id || mainRules.some(r => r && r.id === cleanRule.id)) {
@@ -7066,10 +7392,6 @@ function syncHubResumeBanner() {
           });
         });
 
-        head.appendChild(chevron);
-        head.appendChild(dot);
-        head.appendChild(name);
-        head.appendChild(restoreBtn);
         card.appendChild(head);
         card.appendChild(body);
         drawerListEl.appendChild(card);

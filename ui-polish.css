@@ -693,3 +693,102 @@ html.options-panel .grouped-bar .bar-icon-btn {
   color: var(--green);
 }
 
+/* 17. Счётчик активных фильтров в шапке группы (например 3/5) */
+.group-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.group-active-count {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--muted);
+}
+.group-active-count.has-on {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.group-active-count[hidden] {
+  display: none !important;
+}
+
+/* 18. Поле ГОРОД: счётчик, копирование, ограничение высоты и кнопка разворота */
+.cities-wrap {
+  position: relative;
+  width: 100%;
+}
+.cities-wrap textarea.cities {
+  padding-right: 84px;
+  max-height: 210px;
+}
+.cities-wrap.is-expanded textarea.cities {
+  max-height: none;
+}
+.cities-tools {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 2;
+}
+.cities-count-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.cities-count-badge[hidden] {
+  display: none !important;
+}
+.cities-copy-btn,
+.cities-expand-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.78;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.cities-copy-btn:hover,
+.cities-expand-btn:hover {
+  opacity: 1;
+  color: var(--blue);
+  border-color: rgba(37, 99, 235, 0.4);
+  background: var(--blue-bg);
+}
+.cities-copy-btn.is-copied {
+  opacity: 1;
+  color: var(--green);
+  border-color: rgba(22, 163, 74, 0.45);
+  background: var(--green-bg);
+}
+.cities-copy-btn[hidden],
+.cities-expand-btn[hidden] {
+  display: none !important;
+}
+.cities-copy-btn svg,
+.cities-expand-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+

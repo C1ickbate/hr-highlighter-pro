@@ -979,14 +979,75 @@ function createStageSelect(selected) {
   });
 }
 
-function readSets(root) {
+function dedupeCityLines(rawList) {
+  const out = [];
+  const seen = new Set();
+  let removed = 0;
+  (Array.isArray(rawList) ? rawList : []).forEach((line) => {
+    const trimmed = String(line || '').trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      removed += 1;
+      return;
+    }
+    seen.add(key);
+    out.push(trimmed);
+  });
+  return { cities: out, removed };
+}
+
+function syncCityBlockTools(block) {
+  if (!block) return;
+  const ta = block.querySelector('.cities');
+  const cntEl = block.querySelector('.cities-count-badge');
+  const copyBtn = block.querySelector('.cities-copy-btn');
+  const expBtn = block.querySelector('.cities-expand-btn');
+  const wrap = block.querySelector('.cities-wrap');
+  if (!ta) return;
+  const lines = ta.value.split('\n').map((c) => c.trim()).filter(Boolean);
+  if (cntEl) {
+    cntEl.textContent = String(lines.length);
+    cntEl.hidden = lines.length === 0;
+  }
+  if (copyBtn) copyBtn.hidden = lines.length === 0;
+  if (expBtn && wrap) {
+    const isExpanded = wrap.classList.contains('is-expanded');
+    const needsExpand = ta.scrollHeight > 212 || lines.length > 10;
+    expBtn.hidden = !isExpanded && !needsExpand;
+    expBtn.title = isExpanded ? 'Свернуть список городов' : 'Развернуть весь список городов';
+    expBtn.setAttribute('aria-label', expBtn.title);
+    expBtn.innerHTML = isExpanded
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+  }
+}
+
+function readSets(root, cleanDom) {
   if (!root) return [];
-  return Array.from(root.querySelectorAll('.set-block')).map((block) => ({
-    roles: Array.from(block.querySelectorAll('.role-cb:checked')).map((cb) => cb.value),
-    genders: Array.from(block.querySelectorAll('.gender-cb:checked')).map((cb) => cb.value),
-    cities: block.querySelector('.cities').value.split('\n').map((c) => c.trim()).filter(Boolean),
-    texts: block._stageMs ? block._stageMs.getSelected() : []
-  }));
+  return Array.from(root.querySelectorAll('.set-block')).map((block) => {
+    const ta = block.querySelector('.cities');
+    const rawLines = ta ? ta.value.split('\n') : [];
+    const { cities, removed } = dedupeCityLines(rawLines);
+    if (cleanDom && ta) {
+      const cleanedText = cities.join('\n');
+      if (ta.value !== cleanedText) {
+        ta.value = cleanedText;
+        autoResizeTextarea(ta);
+        syncCityBlockTools(block);
+      }
+      if (removed > 0) {
+        const cntEl = block.querySelector('.cities-count-badge');
+        if (cntEl) cntEl.title = `Убрано точных дублей: ${removed}`;
+      }
+    }
+    return {
+      roles: Array.from(block.querySelectorAll('.role-cb:checked')).map((cb) => cb.value),
+      genders: Array.from(block.querySelectorAll('.gender-cb:checked')).map((cb) => cb.value),
+      cities,
+      texts: block._stageMs ? block._stageMs.getSelected() : []
+    };
+  });
 }
 
 function setsFromRule(rule) {
@@ -1019,7 +1080,18 @@ function appendSetBlock(host, set, main) {
     <div class="field-label">ПОЛ</div>
     <div class="roles-group">${choiceBoxes([['male', 'Мужской'], ['female', 'Женский']], GENDER_ICONS, genders, 'gender-cb')}</div>
     <div class="field-label">${cityLabel}</div>${cityHint}
-    <textarea class="cities" placeholder="">${cities.join('\n')}</textarea>
+    <div class="cities-wrap">
+      <div class="cities-tools">
+        <span class="cities-count-badge" hidden>0</span>
+        <button type="button" class="cities-expand-btn" title="Развернуть весь список городов" aria-label="Развернуть весь список городов" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </button>
+        <button type="button" class="cities-copy-btn" title="Скопировать список городов" aria-label="Скопировать список городов" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+        </button>
+      </div>
+      <textarea class="cities" placeholder="">${cities.join('\n')}</textarea>
+    </div>
     <div class="field-label">Этап и результат</div>
     <div class="stage-host"></div>
   `;
@@ -1027,8 +1099,55 @@ function appendSetBlock(host, set, main) {
   block._stageMs = stage;
   block.querySelector('.stage-host').appendChild(stage.el);
   const cityBox = block.querySelector('.cities');
-  cityBox.addEventListener('input', () => autoResizeTextarea(cityBox));
-  cityBox.addEventListener('focus', () => autoResizeTextarea(cityBox));
+  const cityWrap = block.querySelector('.cities-wrap');
+  const copyCitiesBtn = block.querySelector('.cities-copy-btn');
+  const expandCitiesBtn = block.querySelector('.cities-expand-btn');
+  cityBox.addEventListener('input', () => {
+    autoResizeTextarea(cityBox);
+    syncCityBlockTools(block);
+  });
+  cityBox.addEventListener('focus', () => {
+    autoResizeTextarea(cityBox);
+    syncCityBlockTools(block);
+  });
+  if (expandCitiesBtn && cityWrap) {
+    expandCitiesBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cityWrap.classList.toggle('is-expanded');
+      autoResizeTextarea(cityBox);
+      syncCityBlockTools(block);
+      layoutRulesMasonry();
+    });
+  }
+  if (copyCitiesBtn) {
+    const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+    const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+    copyCitiesBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const lines = cityBox.value.split('\n').map((c) => c.trim()).filter(Boolean);
+      if (!lines.length) return;
+      const text = lines.join('\n');
+      const done = () => {
+        copyCitiesBtn.classList.add('is-copied');
+        copyCitiesBtn.innerHTML = CHECK_SVG;
+        setTimeout(() => {
+          copyCitiesBtn.classList.remove('is-copied');
+          copyCitiesBtn.innerHTML = COPY_SVG;
+        }, 1200);
+      };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        document.body.appendChild(tmp);
+        tmp.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        tmp.remove();
+        done();
+      }
+    });
+  }
   if (main) {
     block.querySelector('.set-add').addEventListener('click', () => appendSetBlock(host, {}, false));
   } else {
@@ -1039,6 +1158,7 @@ function appendSetBlock(host, set, main) {
   }
   host.appendChild(block);
   autoResizeTextarea(cityBox);
+  syncCityBlockTools(block);
   return block;
 }
 
@@ -1196,8 +1316,18 @@ function limitNumber(raw) {
 function autoResizeTextarea(ta) {
   if (!ta) return;
   ta.style.height = 'auto';
-  const newHeight = Math.max(46, ta.scrollHeight + 2);
-  ta.style.height = newHeight + 'px';
+  const fullHeight = Math.max(46, ta.scrollHeight + 2);
+  const wrap = ta.closest('.cities-wrap');
+  const expanded = !!(wrap && wrap.classList.contains('is-expanded'));
+  const MAX_COMPACT = 210;
+  if (wrap && !expanded && fullHeight > MAX_COMPACT) {
+    ta.style.height = MAX_COMPACT + 'px';
+    ta.style.overflowY = 'auto';
+  } else {
+    ta.style.height = fullHeight + 'px';
+    ta.style.overflowY = 'hidden';
+  }
+  if (wrap) syncCityBlockTools(wrap.closest('.set-block'));
 }
 
 // ==========================================
@@ -4783,7 +4913,28 @@ function applyLandingFilter() {
       : ((rule.querySelector('.rule-link') || {}).value || '').trim();
     const isMissingUrl = isOn && !linkVal;
     const needsAttention = isPausedAuto || isLimitHit || isMissingUrl;
-    const hideBySearch = searching && !name.includes(q);
+    const ROLE_SEARCH_ALIASES = {
+      cart: 'сборщик тележка',
+      car: 'водитель авто автокурьер машина',
+      bike: 'вело велокурьер велосипед',
+      walker: 'пеший курьер'
+    };
+    let matchesQuery = !searching || name.includes(q);
+    if (searching && !matchesQuery) {
+      const cityMatch = Array.from(rule.querySelectorAll('textarea.cities')).some((ta) =>
+        (ta.value || '').toLowerCase().includes(q)
+      );
+      if (cityMatch) {
+        matchesQuery = true;
+      } else {
+        const roleMatch = Array.from(rule.querySelectorAll('.role-cb:checked')).some((cb) => {
+          const v = String(cb.value || '').toLowerCase();
+          return v.includes(q) || (ROLE_SEARCH_ALIASES[v] || '').includes(q);
+        });
+        if (roleMatch) matchesQuery = true;
+      }
+    }
+    const hideBySearch = searching && !matchesQuery;
     const hideByActive = filterOnlyActive && !isOn;
     const hideByAttention = filterAttentionOnly && !needsAttention;
     rule.classList.toggle('search-hidden', hideBySearch || hideByActive || hideByAttention);
@@ -4869,6 +5020,13 @@ function syncAllGroupMasterToggles() {
     const totalCnt = rulesInGroup.length;
     inp.checked = onCnt > 0;
     const isPartial = onCnt > 0 && onCnt < totalCnt;
+    const cntPill = cap.querySelector('.group-active-count');
+    if (cntPill) {
+      cntPill.textContent = `${onCnt}/${totalCnt}`;
+      cntPill.hidden = totalCnt === 0;
+      cntPill.classList.toggle('has-on', onCnt > 0);
+      cntPill.title = `Включено фильтров: ${onCnt} из ${totalCnt}`;
+    }
     if (sw) {
       sw.classList.toggle('is-partial', isPartial);
       sw.title = isPartial
@@ -4890,7 +5048,7 @@ function createGroupCaption(group) {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'group-toggle';
-  toggle.title = 'Свернуть/Развернуть';
+  toggle.title = 'Свернуть/Развернуть группу | Двойной клик — свернуть/развернуть все фильтры внутри';
   toggle.innerHTML = GROUP_CHEVRON;
   const titleBtn = document.createElement('button');
   titleBtn.type = 'button';
@@ -4899,6 +5057,12 @@ function createGroupCaption(group) {
   titleEl.className = 'group-title';
   titleEl.textContent = title;
   titleBtn.appendChild(titleEl);
+  if (!sink) {
+    const cntPill = document.createElement('span');
+    cntPill.className = 'group-active-count';
+    cntPill.hidden = true;
+    titleBtn.appendChild(cntPill);
+  }
   const DIST_ORDER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg>';
   const DIST_BALANCED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>';
   const initDistMode = (!sink && group && group.distributionMode === 'balanced') ? 'balanced' : 'order';
@@ -5016,6 +5180,22 @@ function createGroupCaption(group) {
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
     setGroupCollapsed(cap, !cap.classList.contains('collapsed'));
+    layoutRulesMasonry();
+  });
+  toggle.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const rulesInGroup = sectionRules(cap);
+    if (!rulesInGroup.length) return;
+    if (cap.classList.contains('collapsed')) setGroupCollapsed(cap, false);
+    const anyExpanded = rulesInGroup.some((r) => !r.classList.contains('collapsed'));
+    rulesInGroup.forEach((r) => {
+      r.classList.toggle('collapsed', anyExpanded);
+      if (!anyExpanded) {
+        r.querySelectorAll('textarea.cities').forEach((ta) => autoResizeTextarea(ta));
+      }
+    });
+    saveOptionsView();
     layoutRulesMasonry();
   });
   wireGroupDrag(cap);
@@ -5274,7 +5454,7 @@ function saveOptions() {
     const focusBtnEl = el.querySelector('.rule-focus-btn');
     const focusWindow = focusBtnEl ? focusBtnEl.classList.contains('is-on') : false;
 
-    const sets = readSets(el);
+    const sets = readSets(el, true);
     const primary = sets[0] || { roles: [], genders: [], cities: [], texts: [] };
     const cities = primary.cities;
     const texts = primary.texts;
@@ -5562,6 +5742,7 @@ function restoreOptions() {
     document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
     applyLandingFilter();
     applyOptionsView(result.optionsView);
+    syncAllGroupMasterToggles();
     if (dirty || recoveredFromProfile) saveOptions();
     enforceExhaustedRules();
     if (window.__hrPendingRestoreFocusId) {

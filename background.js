@@ -475,6 +475,12 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (!alarm || alarm.name !== 'hr_dispatch_keepalive') return;
     try { chrome.runtime.getPlatformInfo(() => void chrome.runtime.lastError); } catch (_) {}
+    if (pipelineState.dispatching || (pipelineState.paused && sheetDispatchQueue.length > 0)) {
+      persistDispatchCheckpointNow();
+    }
+    if (pipelineState.dispatching && sheetDispatchQueue.length > 0 && sheetDispatchActive === 0 && !isPumpingDispatch) {
+      pumpSheetDispatch();
+    }
     if (failedSheetStatusUpdates.length > 0 && !statusFlushInFlight) {
       pendingSheetStatusUpdates.push(...failedSheetStatusUpdates.splice(0, failedSheetStatusUpdates.length));
       persistFailedStatuses();
@@ -607,19 +613,24 @@ function sendExternalAlert(title, message, priority) {
 }
 
 let dispatchCheckpointTimer = null;
+function persistDispatchCheckpointNow() {
+  if (!pipelineState.dispatching && !(pipelineState.paused && sheetDispatchQueue.length > 0)) return;
+  try {
+    chrome.storage.local.set({
+      persistedDispatchQueue: Array.isArray(sheetDispatchQueue) ? sheetDispatchQueue.slice() : [],
+      persistedDispatchStats: Object.assign({}, dispatchStats),
+      persistedDispatchConcurrency: Number(sheetDispatchConcurrency) || 1,
+      persistedDispatchWindows: Number(sheetDispatchWindows) || 1,
+      persistedDispatchSavedAt: Date.now()
+    }, () => void chrome.runtime.lastError);
+  } catch (_) {}
+}
 function scheduleDispatchCheckpoint() {
   if (dispatchCheckpointTimer) return;
   dispatchCheckpointTimer = setTimeout(() => {
     dispatchCheckpointTimer = null;
-    if (!pipelineState.dispatching) return;
-    try {
-      chrome.storage.local.set({
-        persistedDispatchQueue: Array.isArray(sheetDispatchQueue) ? sheetDispatchQueue.slice() : [],
-        persistedDispatchStats: Object.assign({}, dispatchStats),
-        persistedDispatchSavedAt: Date.now()
-      });
-    } catch (_) {}
-  }, 1500);
+    persistDispatchCheckpointNow();
+  }, 800);
 }
 
 let analyticsWriteChain = Promise.resolve();
@@ -681,21 +692,43 @@ function recordDispatchAnalyticsBatch(updates) {
   analyticsWriteChain = analyticsWriteChain.then(job, job);
 }
 
-// Автовосстановление прерванной автоотправки при перезапуске браузера/Service Worker
-chrome.storage.local.get(['pipelineState', 'persistedDispatchQueue', 'persistedDispatchStats', 'persistedDispatchSavedAt'], (st) => {
+// Автовосстановление прерванной или поставленной на паузу автоотправки при перезапуске браузера/Service Worker
+chrome.storage.local.get([
+  'pipelineState',
+  'persistedDispatchQueue',
+  'persistedDispatchStats',
+  'persistedDispatchConcurrency',
+  'persistedDispatchWindows',
+  'persistedDispatchSavedAt'
+], (st) => {
+  void chrome.runtime.lastError;
   const savedQueue = Array.isArray(st && st.persistedDispatchQueue) ? st.persistedDispatchQueue : [];
   const savedAt = Number(st && st.persistedDispatchSavedAt) || 0;
   const fresh = !savedAt || (Date.now() - savedAt < 24 * 60 * 60 * 1000);
   const prevState = st && st.pipelineState;
-  if (savedQueue.length > 0 && fresh && !sheetDispatchQueue.length && prevState && prevState.dispatching) {
+  const wasActiveOrPaused = !!(prevState && (prevState.dispatching || prevState.paused));
+  if (savedQueue.length > 0 && fresh && !sheetDispatchQueue.length && wasActiveOrPaused) {
     sheetDispatchQueue = savedQueue;
     if (st.persistedDispatchStats) dispatchStats = Object.assign({ sent: 0, dup: 0, err: 0, noCity: 0 }, st.persistedDispatchStats);
+    if (Number(st.persistedDispatchConcurrency) > 0) sheetDispatchConcurrency = Number(st.persistedDispatchConcurrency);
+    if (Number(st.persistedDispatchWindows) > 0) sheetDispatchWindows = Number(st.persistedDispatchWindows);
+    const wasInterrupted = !!prevState.dispatching;
     broadcastPipelineState({
       dispatching: false,
       paused: true,
       pausedCount: savedQueue.length,
-      dispatchStatusText: `Прервано: осталось ${savedQueue.length}`
+      dispatchStatusText: wasInterrupted
+        ? `Прервано сном Chrome: осталось ${savedQueue.length}`
+        : `Пауза: осталось ${savedQueue.length}`
     });
+    if (wasInterrupted) {
+      recordNotificationEvent(
+        'Очередь автоотправки сохранена',
+        `Фон браузера перезапустился — осталось ${savedQueue.length} в очереди. Нажмите «Продолжить».`,
+        'warn',
+        true
+      );
+    }
   }
 });
 
@@ -2772,6 +2805,7 @@ function pumpSheetDispatch() {
   chrome.storage.local.get(['highlightRules', 'landingSendCounts'], (res) => {
     const finishPumpLock = () => {
       isPumpingDispatch = false;
+      if (pipelineState.dispatching) scheduleDispatchCheckpoint();
       if (pumpDispatchQueued && pipelineState.dispatching) {
         pumpDispatchQueued = false;
         pumpSheetDispatch();

@@ -7820,16 +7820,20 @@ function syncHubResumeBanner() {
     const chevron = document.createElement('span');
     chevron.className = 'hr-drawer-chevron';
     chevron.innerHTML = DRAWER_CHEVRON_SVG;
-
-    const dot = document.createElement('span');
-    dot.className = 'hr-drawer-dot';
-    dot.style.background = item.color || '#64748b';
+    const ruleHex = String(item.color || '').trim();
+    if (ruleHex) {
+      const lum = colorLuminance(ruleHex);
+      chevron.style.background = ruleHex;
+      chevron.style.borderColor = lum > 0.9 ? 'rgba(0,0,0,0.15)' : 'transparent';
+      chevron.style.color = lum < 0.55 ? '#ffffff' : '#1a202c';
+      chevron.classList.add('colored');
+    }
 
     const name = document.createElement('span');
     name.className = 'hr-drawer-name';
     name.textContent = item.name || 'Без названия';
 
-    head.append(chevron, dot, name);
+    head.append(chevron, name);
 
     if (isFromArchive && showOriginPill) {
       const originPill = document.createElement('span');

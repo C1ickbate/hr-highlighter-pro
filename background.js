@@ -733,12 +733,15 @@ chrome.storage.local.get([
 });
 
 const notifTargetById = {};
+let activeParseTabId = null;
+let activeParseWindowId = null;
 function hrSanitizeLogText(s) {
   return String(s || '')
     .replace(/key=[A-Za-z0-9_\-]{12,}/gi, 'key=***')
     .replace(/bot\d+:[A-Za-z0-9_\-]{15,}/gi, 'bot***:***')
     .replace(/Bearer\s+[A-Za-z0-9._\-]{12,}/gi, 'Bearer ***')
-    .replace(/(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}\b|\+\d{10,15}\b/g, '***');
+    .replace(/\bToken\s+[A-Za-z0-9._\-]{12,}/gi, 'Token ***')
+    .replace(/(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}\b|\+\d{10,15}\b|\b[78]\d{10}\b/g, '***');
 }
 function appendHrErrorLog(level, message) {
   const now = new Date();
@@ -895,6 +898,8 @@ function broadcastPipelineState(patch) {
     parseScannedCount = 0;
     parseExportedCount = 0;
     parseSkippedCount = 0;
+    activeParseTabId = null;
+    activeParseWindowId = null;
   }
   pipelineState.liveTimer = buildLiveTimerSnapshot();
   pipelineState.pausedCount = pipelineState.paused ? sheetDispatchQueue.length : 0;
@@ -916,7 +921,9 @@ function broadcastPipelineState(patch) {
     autoDispatchAfterParse: !!pipelineState.autoDispatchAfterParse,
     parseDate: pipelineState.parseDate || '',
     parseTimeFrom: pipelineState.parseTimeFrom || '',
-    parseTimeTo: pipelineState.parseTimeTo || ''
+    parseTimeTo: pipelineState.parseTimeTo || '',
+    tabId: activeParseTabId || null,
+    windowId: activeParseWindowId || null
   } : null;
   chrome.storage.local.set({
     pipelineState: Object.assign({}, pipelineState),
@@ -1304,7 +1311,7 @@ function isJunkNameTokenBg(word) {
   const s = String(word || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я]/g, '');
   if (!s || s.length < 2) return true;
   if (JUNK_NAME_WORDS_BG.has(s)) return true;
-  if (/(.){2,}/.test(s)) return true;
+  if (/(.)\1{2,}/.test(s)) return true;
   return false;
 }
 
@@ -2326,36 +2333,13 @@ function activateFallbackForCandidate(item, rules, counts, prevWasFinalStatus) {
     ? item._triedRuleIds.slice()
     : (item._triedRuleIds instanceof Set ? Array.from(item._triedRuleIds) : []);
   const groupRules = rules.filter(r => r && r.groupId === groupId && r.isActive && !r.autoPausedReason && getRuleEffectiveLink(r));
-  const candRole = mapRoleKeyFromRu(item.role);
-  const candGender = String(item.gender || '').trim().toUpperCase();
-  const candCityNorm = normalizeFioKey(item.city);
-  const matchesRuleSets = (r) => {
-    const sets = (Array.isArray(r.sets) && r.sets.length) ? r.sets : [{ roles: r.roles || [], genders: r.genders || [], cities: r.cities || [] }];
-    return sets.some(set => {
-      const roles = Array.isArray(set.roles) ? set.roles : [];
-      if (activeSourceModeCache !== 'hh' && roles.length && !roles.includes(candRole)) return false;
-      const genders = Array.isArray(set.genders) ? set.genders : [];
-      if (genders.length && candGender && !genders.includes(candGender)) return false;
-      const cities = Array.isArray(set.cities) ? set.cities.filter(Boolean) : [];
-      if (cities.length) {
-        if (!candCityNorm) return false;
-        const cityOk = cities.some(line => {
-          const left = String(line).replace(/!\d*\s*$/, '').split('=')[0].trim();
-          const ln = normalizeFioKey(left);
-          return ln && (candCityNorm.includes(ln) || ln.includes(candCityNorm));
-        });
-        if (!cityOk) return false;
-      }
-      return true;
-    });
-  };
   for (const r of groupRules) {
     const rKey = r.id || r.name;
     if (triedArr.includes(rKey)) continue;
     const lim = r.sendLimit == null || r.sendLimit === '' ? null : Number(r.sendLimit);
     if (lim != null && (Number(counts[r.id]) || 0) >= lim) continue;
     if (!candidatePassesRuleNameCheck(item, r)) continue;
-    if (!matchesRuleSets(r)) continue;
+    if (!ruleMatchesCandidateSets(r, item)) continue;
     triedArr.push(rKey);
     const cloneItem = Object.assign({}, item, {
       filterName: r.name,
@@ -2683,6 +2667,11 @@ function notifyKuperTabsRefreshPins(immediate) {
     chrome.tabs.query({ url: '*://*.kuper.ru/*' }, (tabs) => {
       (tabs || []).forEach((t) => {
         chrome.tabs.sendMessage(t.id, { action: 'refreshSheetCardStatuses' }, () => void chrome.runtime.lastError);
+      });
+    });
+    chrome.tabs.query({ url: '*://*.hh.ru/*' }, (tabs) => {
+      (tabs || []).forEach((t) => {
+        chrome.tabs.sendMessage(t.id, { action: 'refreshHhDecorations' }, () => void chrome.runtime.lastError);
       });
     });
   };
@@ -3014,6 +3003,16 @@ function startSheetDispatchInternal(dateStr, timeFrom, timeTo, concurrency, wind
       persistFailedStatuses();
     }
     dispatchStatusSyncFailed = false;
+    const hasPreFlush = pendingSheetStatusUpdates.length > 0 || statusFlushInFlight;
+    const timeRangeLabel = hasTimeFilter ? ` (${timeFrom || '00:00'}–${timeTo || '23:59'})` : '';
+    broadcastPipelineState({
+      dispatching: true,
+      paused: false,
+      pausedCount: 0,
+      dispatchStatusText: hasPreFlush
+        ? 'Доотправка неотправленных статусов в Базу данных...'
+        : `Загрузка очереди за ${dateStr}${timeRangeLabel}...`
+    });
 
     chrome.storage.local.get(['tableSettings', 'localSheetBuffer', 'highlightRules', 'landingGroups', 'landingSendCounts', 'landingSendOffsets', 'landingCountOffsetsDate', 'dispatchAvgSecPerItem', 'deadCitiesToday', 'dispatchTimeOrder'], (res) => {
       const cfg = res.tableSettings || {};
@@ -3030,14 +3029,29 @@ function startSheetDispatchInternal(dateStr, timeFrom, timeTo, concurrency, wind
       const offsetsFresh = (res && res.landingCountOffsetsDate === todayKey);
       const sendOffsets = offsetsFresh && res.landingSendOffsets && typeof res.landingSendOffsets === 'object' ? res.landingSendOffsets : {};
       storedDeadCitiesToday = {};
-      const timeRangeLabel = hasTimeFilter ? ` (${timeFrom || '00:00'}–${timeTo || '23:59'})` : '';
 
-      broadcastPipelineState({
-        dispatching: true,
-        paused: false,
-        pausedCount: 0,
-        dispatchStatusText: `Загрузка очереди за ${dateStr}${timeRangeLabel}...`
-      });
+      const preFlushPromise = (pendingSheetStatusUpdates.length > 0 || statusFlushInFlight)
+        ? flushPendingSheetStatuses()
+        : Promise.resolve();
+
+      preFlushPromise.then(() => {
+        if (runId !== dispatchRunSeq || !pipelineState.dispatching) return;
+        if (failedSheetStatusUpdates.length > 0) {
+          broadcastPipelineState({
+            dispatching: false,
+            paused: false,
+            pausedCount: 0,
+            dispatchStatusText: 'Не удалось дослать статусы в Базу данных — запуск отменён во избежание дублей'
+          });
+          return;
+        }
+
+        broadcastPipelineState({
+          dispatching: true,
+          paused: false,
+          pausedCount: 0,
+          dispatchStatusText: `Загрузка очереди за ${dateStr}${timeRangeLabel}...`
+        });
 
       const freshCountsPromise = fetchSheetWithRetry(targetUrl, {
         action: 'fetchDailyCounts',
@@ -3240,7 +3254,8 @@ function startSheetDispatchInternal(dateStr, timeFrom, timeTo, concurrency, wind
 
         byCandGroup.forEach((groupRows, cgKey) => {
           const gid = (groupRows[0] && groupRows[0]._groupId) || '';
-          const isBalanced = !!(gid && balancedGroupIds.has(gid) && groupRows.length > 1);
+          const effectiveGid = gid || '__none__';
+          const isBalanced = !!(balancedGroupIds.has(effectiveGid) && groupRows.length > 1);
           if (isBalanced) {
             const scoreRow = (row) => {
               const rEntry = ruleOrderMap.get(String(row.filterName || '').trim());
@@ -3341,6 +3356,7 @@ function startSheetDispatchInternal(dateStr, timeFrom, timeTo, concurrency, wind
           dispatchStatusText: formatDispatchProgressText()
         });
         pumpSheetDispatch();
+      });
       });
     });
 
@@ -3592,17 +3608,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                       const mainItem = data.mainOk
                           ? { name: 'База Данных', status: 'ok', detail: 'Доступ есть' }
                           : { name: 'База Данных', status: 'err', detail: data.mainErr || 'Нет доступа' };
+                      const buildPartnerChildren = (errsArr) => {
+                          const errMap = new Map();
+                          (Array.isArray(errsArr) ? errsArr : []).forEach((eStr) => {
+                              const s = String(eStr || '');
+                              const idx = s.indexOf(':');
+                              if (idx > 0) errMap.set(s.slice(0, idx).trim(), s.slice(idx + 1).trim() || 'Нет доступа');
+                          });
+                          return partnerUrls.map((p) => {
+                              const reason = errMap.get(p.name);
+                              if (reason) return { name: p.name, status: 'err', detail: reason };
+                              return { name: p.name, status: 'ok', detail: 'Доступна' };
+                          });
+                      };
                       let partnerItem;
                       if (!data.partnersTotal) {
-                          partnerItem = { name: 'Партнёрские таблицы', status: 'off', detail: 'Активных нет' };
+                          partnerItem = { name: 'Партнёрские таблицы', kind: 'partners', status: 'off', detail: 'Активных нет' };
                       } else if (data.partnersOk === data.partnersTotal) {
-                          partnerItem = { name: 'Партнёрские таблицы', status: 'ok', detail: `Доступно ${data.partnersOk}/${data.partnersTotal}` };
+                          partnerItem = { name: 'Партнёрские таблицы', kind: 'partners', status: 'ok', detail: `Доступно ${data.partnersOk}/${data.partnersTotal}`, children: buildPartnerChildren([]) };
                       } else {
-                          const errHint = Array.isArray(data.partnerErrors) && data.partnerErrors.length ? ` (${data.partnerErrors[0]})` : '';
-                          partnerItem = { name: 'Партнёрские таблицы', status: 'err', detail: `Доступно ${data.partnersOk}/${data.partnersTotal}${errHint}` };
+                          partnerItem = { name: 'Партнёрские таблицы', kind: 'partners', status: 'err', detail: `Доступно ${data.partnersOk}/${data.partnersTotal}`, children: buildPartnerChildren(data.partnerErrors) };
                       }
+                      const remoteGasVer = String(data.scriptVersion || '').trim();
+                      const gasOutdated = !remoteGasVer || hrIsNewerVersion(EXPECTED_GAS_VERSION, remoteGasVer);
+                      chrome.storage.local.set({
+                          gasScriptVersionStatus: {
+                              url: scriptUrl,
+                              version: remoteGasVer,
+                              expected: EXPECTED_GAS_VERSION,
+                              outdated: gasOutdated,
+                              checkedAt: Date.now()
+                          }
+                      }, () => void chrome.runtime.lastError);
+                      const scriptItem = gasOutdated
+                          ? {
+                              name: 'Google Apps Script',
+                              status: 'warn',
+                              detail: remoteGasVer
+                                  ? `v${remoteGasVer} · обновите до v${EXPECTED_GAS_VERSION}`
+                                  : `Обновите скрипт до v${EXPECTED_GAS_VERSION}`
+                          }
+                          : { name: 'Google Apps Script', status: 'ok', detail: `v${remoteGasVer} · актуален` };
                       return [
-                          { name: 'Google Apps Script', status: 'ok', detail: 'Отвечает' },
+                          scriptItem,
                           mainItem,
                           partnerItem
                       ];
@@ -4002,8 +4050,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === 'switchSourceMode') {
     const nextMode = message.mode === 'hh' ? 'hh' : 'kuper';
-    if (pipelineState.parsing || pipelineState.dispatching) {
-      sendResponse({ success: false, busy: true, error: 'Сначала поставьте прогон на паузу' });
+    if (pipelineState.parsing || pipelineState.dispatching || pipelineState.parsePaused || pipelineState.paused) {
+      sendResponse({ success: false, busy: true, error: 'Сначала остановите или сбросьте текущий прогон' });
       return true;
     }
     const keysToRead = ['activeSourceMode', 'sourceProfiles'].concat(PROFILE_SWAP_KEYS);
@@ -4036,12 +4084,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       activeSourceModeCache = nextMode;
       postParseRuleForecast = {};
       dispatchExhaustedAvailableByRule = {};
+      sheetDispatchQueue = [];
+      sheetDispatchActive = 0;
+      dispatchRunSeq += 1;
       chrome.storage.local.set(toSet, () => {
         broadcastPipelineState({
           parsing: false,
           parsePaused: false,
           dispatching: false,
-          dispatchPaused: false,
+          paused: false,
+          pausedCount: 0,
           autoDispatchAfterParse: false,
           parseStatusText: '',
           dispatchStatusText: ''
@@ -4110,6 +4162,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const primaryTab = isHh
         ? (targetTabs.find(t => t.active && (t.url || '').includes('/search/resume')) || targetTabs.find(t => (t.url || '').includes('/search/resume')) || targetTabs.find(t => t.active) || targetTabs[0])
         : (targetTabs.find(t => t.active) || targetTabs[0]);
+      if (nextState && primaryTab) {
+        activeParseTabId = primaryTab.id || null;
+        activeParseWindowId = primaryTab.windowId || null;
+      }
       const sendTo = nextState ? (primaryTab ? [primaryTab] : []) : targetTabs;
       const payload = {
         action: nextState ? (isResume ? 'resumeCrmParsing' : 'startCrmParsing') : 'stopCrmParsing',
@@ -4157,6 +4213,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'updateParseStatus') {
+    if (sender && sender.tab && sender.tab.id) {
+      activeParseTabId = sender.tab.id;
+      activeParseWindowId = sender.tab.windowId || activeParseWindowId;
+    }
     const handleCrmParseStatus = (restoredSnap) => {
     if (restoredSnap && !pipelineState.parsing && !pipelineState.parsePaused) {
       pipelineState.parsing = !!restoredSnap.parsing;
@@ -4541,7 +4601,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'fetchDaData') {
     const key = (message.key || '').trim();
     const secret = (message.secret || '').trim();
-    const nameToClean = (message.name || '').trim();
+    const nameToClean = (message.name || message.query || '').trim();
     const mode = message.mode || 'free'; 
 
     if (!key) {
@@ -4771,17 +4831,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: false, error: 'Некорректная ссылка' });
       return true;
     }
-    chrome.storage.local.get(['lastLandingCandidate', 'lastTableCandidate', 'highlightRules'], (st) => {
-      const cand = (st.lastLandingCandidate && (st.lastLandingCandidate.cleanName || st.lastLandingCandidate.rawName))
-        ? st.lastLandingCandidate
-        : (st.lastTableCandidate && (st.lastTableCandidate.cleanName || st.lastTableCandidate.rawName)
-          ? st.lastTableCandidate
-          : { rawName: 'Иван Тестов', cleanName: 'Иван Тестов', gender: 'М', phone: '+79991112233', city: 'Москва', role: 'Автокурьер' });
+    chrome.storage.local.get(['landingLastCandidate', 'tableLastCandidate', 'highlightRules'], (st) => {
+      const getCandName = (c) => (c && typeof c === 'object') ? String(c.name || c.cleanName || c.rawName || '').trim() : '';
+      const cand = getCandName(st.landingLastCandidate)
+        ? st.landingLastCandidate
+        : (getCandName(st.tableLastCandidate)
+          ? st.tableLastCandidate
+          : { name: 'Иван Тестов', cleanName: 'Иван Тестов', gender: 'М', phone: '+79991112233', city: 'Москва', role: 'Автокурьер' });
+      const rawCandName = getCandName(cand) || 'Иван Тестов';
       const rules = Array.isArray(st.highlightRules) ? st.highlightRules : [];
       const rule = rules.find(r => r && ((message.ruleId && r.id === message.ruleId) || (message.ruleName && r.name === message.ruleName))) || null;
-      const { firstName, lastName } = splitCleanName(cand.cleanName || cand.rawName);
+      const { firstName, lastName } = splitCleanName(rawCandName);
       const patRe = /(вич|ыч|вна|чна|ична|оглы|кызы)$/i;
-      const toks = String(cand.cleanName || cand.rawName || '').replace(/[^А-ЯЁа-яё\-\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+      const toks = rawCandName.replace(/[^А-ЯЁа-яё\-\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
       const midHit = toks.find(t => t.length >= 4 && patRe.test(t) && t.toLowerCase() !== String(firstName || '').toLowerCase() && t.toLowerCase() !== String(lastName || '').toLowerCase());
       const middleName = midHit ? (midHit.charAt(0).toUpperCase() + midHit.slice(1).toLowerCase()) : '';
       const cityCfg = rule ? parseCitySyntax(rule, cand.city || 'Москва') : { cityToPass: cand.city || 'Москва', useCarousel: false, cityIndex: 0 };
@@ -5369,7 +5431,7 @@ if (chrome.runtime && chrome.runtime.onMessage) {
               return { name: item.name, status: 'warn', detail: `HTTP ${resp.status} — проверьте вручную` };
             }
             if (resp.ok || (resp.status >= 300 && resp.status < 400)) {
-              return { name: item.name, status: 'ok', detail: 'Доступна' };
+              return { name: item.name, status: 'ok', detail: 'Доступен' };
             }
             return { name: item.name, status: 'warn', detail: `HTTP ${resp.status} — проверьте вручную` };
           } catch (_) {
@@ -5422,7 +5484,53 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       sendResponse({ ok: true });
       return false;
     }
+    if (message.action === 'checkGasScriptVersion') {
+      const targetUrl = String(message.scriptUrl || '').trim();
+      hrCheckGasScriptVersion(targetUrl).then((status) => {
+        sendResponse({ ok: true, status });
+      }).catch(() => {
+        sendResponse({ ok: false });
+      });
+      return true;
+    }
   });
+}
+
+const EXPECTED_GAS_VERSION = '8.0.2';
+const HR_POST_UPDATE_NOTES =
+  '• Архив и Корзина объединены по цветным папкам групп (автосклейка, возврат всей группы или по одному фильтру).\n' +
+  '• Корзина очищается автоматически через 10 дней (без лимита в 10 записей).\n' +
+  '• Ровная сетка до 3 колонок на широких мониторах и стабильная ширина всех окон.\n' +
+  '• Исправлены HeadHunter (Имя Фамилия, DaData, строгая проверка ФИО), резерв групп, досылка статусов и бэкапы.';
+
+async function hrCheckGasScriptVersion(explicitUrl) {
+  let scriptUrl = String(explicitUrl || '').trim();
+  if (!scriptUrl) {
+    const st = await new Promise((resolve) => chrome.storage.local.get(['tableSettings'], (r) => resolve(r || {})));
+    scriptUrl = getSheetTargetUrl(st.tableSettings || {});
+  }
+  if (!scriptUrl || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(scriptUrl)) {
+    return null;
+  }
+  try {
+    const r = await fetchWithTimeout(scriptUrl, { method: 'GET', redirect: 'follow' }, 15000);
+    if (!r.ok) return null;
+    const data = await r.json().catch(() => null);
+    if (!data || !data.success) return null;
+    const remoteVer = String(data.scriptVersion || '').trim();
+    const outdated = !remoteVer || hrIsNewerVersion(EXPECTED_GAS_VERSION, remoteVer);
+    const statusObj = {
+      url: scriptUrl,
+      version: remoteVer,
+      expected: EXPECTED_GAS_VERSION,
+      outdated,
+      checkedAt: Date.now()
+    };
+    chrome.storage.local.set({ gasScriptVersionStatus: statusObj }, () => void chrome.runtime.lastError);
+    return statusObj;
+  } catch (_) {
+    return null;
+  }
 }
 
 // Контроль «зависшего» прогона (порог = макс(3 мин, интервал фильтра × 2))
@@ -5490,9 +5598,36 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
   });
 }
 if (chrome.runtime && chrome.runtime.onInstalled) {
-  chrome.runtime.onInstalled.addListener(() => {
+  chrome.runtime.onInstalled.addListener((details) => {
     hrEnsureUpdateAlarm();
     hrCheckForUpdates(false);
+    if (details && details.reason === 'update') {
+      const curVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || EXPECTED_GAS_VERSION;
+      const prevVer = String(details.previousVersion || '').trim();
+      if (curVer && prevVer !== curVer) {
+        chrome.storage.local.get(['tableSettings'], (st) => {
+          void chrome.runtime.lastError;
+          const scriptUrl = getSheetTargetUrl((st && st.tableSettings) || {});
+          const hasGasUrl = !!(scriptUrl && /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(scriptUrl));
+          const bellMsg = hasGasUrl
+            ? `Установлена версия v${curVer}. Новые Архив/Корзина по группам, автоочистка Корзины через 10 дней, сетка до 3 колонок и исправления HH/Автоотправки. Рекомендуется обновить Google Apps Script в таблице.`
+            : `Установлена версия v${curVer}. Новые Архив/Корзина по группам, автоочистка Корзины через 10 дней, сетка до 3 колонок и исправления HH/Автоотправки.`;
+          recordNotificationEvent(`Обновление до v${curVer}`, bellMsg, 'info', false);
+          chrome.storage.local.set({
+            pendingPostUpdateToast: {
+              version: curVer,
+              prevVersion: prevVer,
+              notes: HR_POST_UPDATE_NOTES,
+              hasGasUrl,
+              createdAt: Date.now()
+            }
+          }, () => void chrome.runtime.lastError);
+          if (hasGasUrl) {
+            hrCheckGasScriptVersion(scriptUrl);
+          }
+        });
+      }
+    }
   });
 }
 if (chrome.runtime && chrome.runtime.onStartup) {

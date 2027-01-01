@@ -99,14 +99,89 @@
   }
 
   function syncUpdateToastVisibility() {
-    var toast = document.getElementById('hr-update-toast');
-    if (!toast) return;
     var undo = document.getElementById('undo-delete-toast');
     var undoVisible = !!(undo && !undo.hidden);
     var anyPopoverOpen = !!document.querySelector(
-      '.landing-export-row.open, .landing-search-row.open, #dock-backup-row.open, #notif-popover-wrap.open, .hr-choice-backdrop'
+      '.landing-export-row.open, .landing-search-row.open, #dock-backup-row.open, #notif-popover-wrap.open'
     );
-    toast.style.visibility = (undoVisible || anyPopoverOpen) ? 'hidden' : 'visible';
+    var vis = (undoVisible || anyPopoverOpen) ? 'hidden' : 'visible';
+    ['hr-update-toast', 'hr-post-update-toast'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.style.visibility = vis;
+    });
+  }
+
+  function renderPostUpdateToast() {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+    chrome.storage.local.get(['pendingPostUpdateToast', 'gasScriptVersionStatus'], function (st) {
+      if (chrome.runtime && chrome.runtime.lastError) return;
+      var existing = document.getElementById('hr-post-update-toast');
+      var info = st && st.pendingPostUpdateToast;
+      // Если уже показана плашка нового доступного обновления — не дублируем две плашки
+      if (!info || !info.version || document.getElementById('hr-update-toast')) {
+        if (existing) existing.remove();
+        return;
+      }
+      var gasSt = st && st.gasScriptVersionStatus;
+      var showGasHint = !!(gasSt && gasSt.outdated) || (!!info.hasGasUrl && (!gasSt || gasSt.outdated !== false));
+
+      if (existing) existing.remove();
+      var toast = document.createElement('div');
+      toast.id = 'hr-post-update-toast';
+      toast.className = 'hr-update-toast';
+      toast.setAttribute('role', 'status');
+
+      var notes = document.createElement('div');
+      notes.className = 'hr-update-notes-body';
+      notes.hidden = true;
+      var notesText = String(info.notes || 'Расширение успешно обновлено.');
+      if (showGasHint) {
+        notesText += '\n\n⚠️ Рекомендуется обновить Google Apps Script в таблице (Управление развёртываниями → Изменить → Новая версия).';
+      }
+      notes.textContent = notesText;
+
+      var row = document.createElement('div');
+      row.className = 'hr-update-toast-row';
+
+      var txt = document.createElement('span');
+      txt.className = 'hr-update-toast-text';
+      txt.textContent = showGasHint
+        ? ('Обновлено до v' + info.version + ' · Обновите скрипт БД')
+        : ('Обновлено до v' + info.version);
+
+      var actions = document.createElement('div');
+      actions.className = 'hr-update-toast-actions';
+
+      var notesBtn = document.createElement('button');
+      notesBtn.type = 'button';
+      notesBtn.className = 'hr-update-notes-btn';
+      notesBtn.textContent = 'Что нового';
+      notesBtn.addEventListener('click', function () {
+        notes.hidden = !notes.hidden;
+        notesBtn.textContent = notes.hidden ? 'Что нового' : 'Скрыть';
+      });
+
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'hr-update-close-btn';
+      close.setAttribute('aria-label', 'Закрыть уведомление об обновлении');
+      close.textContent = '×';
+      close.addEventListener('click', function () {
+        chrome.storage.local.remove('pendingPostUpdateToast', function () {
+          void (chrome.runtime && chrome.runtime.lastError);
+        });
+        toast.remove();
+      });
+
+      actions.appendChild(notesBtn);
+      actions.appendChild(close);
+      row.appendChild(txt);
+      row.appendChild(actions);
+      toast.appendChild(notes);
+      toast.appendChild(row);
+      document.body.appendChild(toast);
+      syncUpdateToastVisibility();
+    });
   }
 
   function renderUpdateToast(forceShow) {
@@ -235,6 +310,15 @@
     fixA11y();
     initVersionButton();
     renderUpdateToast(false);
+    renderPostUpdateToast();
+
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener(function (changes, area) {
+        if (area === 'local' && (changes.pendingPostUpdateToast || changes.gasScriptVersionStatus)) {
+          renderPostUpdateToast();
+        }
+      });
+    }
 
     new MutationObserver(function () {
       syncUpdateToastVisibility();

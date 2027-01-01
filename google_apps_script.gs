@@ -78,6 +78,11 @@ function normalizeFioText(s) {
 }
 
 // Отрезает одиночные буквы-инициалы (например, "Иван С" -> "Иван")
+function isServiceSheetName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return !n || n === 'лог' || n === '_log' || n === '_settings' || n.charAt(0) === '_';
+}
+
 function safeSheetText(val) {
   const s = String(val == null ? '' : val);
   return /^[=+\-@\t\r]/.test(s) ? ("'" + s) : s;
@@ -383,7 +388,7 @@ function applyStatusCellStyle(sheet, rowIndex, statusText, commentText) {
   const stVal = String(statusText || 'Ожидает');
   const updStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm:ss');
   const hasComment = commentText !== undefined && commentText !== null && String(commentText).trim() !== '';
-  const commentVal = hasComment ? String(commentText).trim() : null;
+  const commentVal = hasComment ? safeSheetText(String(commentText).trim()) : null;
   try {
     const hdrRow = sheet.getRange(1, 11, 1, 2).getValues()[0];
     if (!String(hdrRow[0] || '').trim()) {
@@ -396,6 +401,7 @@ function applyStatusCellStyle(sheet, rowIndex, statusText, commentText) {
     }
     if (hasComment) {
       const rng = sheet.getRange(rowIndex, 10, 1, 3);
+      sheet.getRange(rowIndex, 12).setNumberFormat('@');
       rng.setValues([[stVal, updStr, commentVal]]);
       rng.setVerticalAlignment('middle');
       rng.setHorizontalAlignments([['center', 'center', 'left']]);
@@ -452,8 +458,7 @@ function applyStatusDropdownToAllSheets() {
   if (!ss) return;
   const rule = buildStatusValidation();
   ss.getSheets().forEach(function(sh) {
-    const sName = String(sh.getName() || '').trim();
-    if (sName.toLowerCase() === 'лог') return;
+    if (isServiceSheetName(sh.getName())) return;
     const lastRow = sh.getLastRow();
     if (lastRow < 2) return;
     const hdr = sh.getRange(1, 1, 1, Math.max(10, sh.getLastColumn())).getValues()[0];
@@ -470,8 +475,7 @@ function onEdit(e) {
     if (!e || !e.range) return;
     const sheet = e.range.getSheet();
     if (!sheet) return;
-    const sName = String(sheet.getName() || '').trim();
-    if (sName.toLowerCase() === 'лог') return;
+    if (isServiceSheetName(sheet.getName())) return;
     const row = e.range.getRow();
     if (row < 2) return;
     const hdr = sheet.getRange(1, 1, 1, Math.max(10, sheet.getLastColumn())).getValues()[0];
@@ -561,6 +565,7 @@ function updateMainSheetRowStatus(ss, upd) {
   const searchSheets = sheet ? [sheet] : ss.getSheets();
   for (let s = 0; s < searchSheets.length; s++) {
     const sh = searchSheets[s];
+    if (!sh || isServiceSheetName(sh.getName())) continue;
     const vals = sh.getDataRange().getValues();
     const cols = getMainColIndexes(vals[0]);
     for (let i = 1; i < vals.length; i++) {
@@ -701,7 +706,7 @@ function batchUpdateMainSheetRows(ss, updates) {
         stFgs[rel][0] = c.fg;
         stWeights[rel][0] = 'bold';
         if (updValues) updValues[rel][0] = nowStr;
-        if (commentValues && op.comment) commentValues[rel][0] = op.comment;
+        if (commentValues && op.comment) commentValues[rel][0] = safeSheetText(op.comment);
       });
 
       statusRange.setValues(stValues);
@@ -709,7 +714,7 @@ function batchUpdateMainSheetRows(ss, updates) {
       statusRange.setFontColors(stFgs);
       statusRange.setFontWeights(stWeights);
       if (updRange && updValues) updRange.setValues(updValues);
-      if (commentRange && commentValues) commentRange.setValues(commentValues);
+      if (commentRange && commentValues) commentRange.setNumberFormat('@').setValues(commentValues);
     }
   });
 
@@ -718,7 +723,7 @@ function batchUpdateMainSheetRows(ss, updates) {
     const allSheets = ss.getSheets();
     for (let s = 0; s < allSheets.length && remaining.length > 0; s++) {
       const sh = allSheets[s];
-      if (!sh || sh.getLastRow() < 2) continue;
+      if (!sh || isServiceSheetName(sh.getName()) || sh.getLastRow() < 2) continue;
       const vals = sh.getDataRange().getValues();
       if (!vals || vals.length < 2) continue;
       const cols = getMainColIndexes(vals[0]);
@@ -792,7 +797,7 @@ function batchUpdateMainSheetRows(ss, updates) {
           stFgs[rel][0] = c.fg;
           stWts[rel][0] = 'bold';
           updVals[rel][0] = nowStr;
-          if (cmtVals && op.comment) cmtVals[rel][0] = op.comment;
+          if (cmtVals && op.comment) cmtVals[rel][0] = safeSheetText(op.comment);
         });
 
         stRange.setValues(stVals);
@@ -800,17 +805,20 @@ function batchUpdateMainSheetRows(ss, updates) {
         stRange.setFontColors(stFgs);
         stRange.setFontWeights(stWts);
         updRange.setValues(updVals);
-        if (cmtRange && cmtVals) cmtRange.setValues(cmtVals);
+        if (cmtRange && cmtVals) cmtRange.setNumberFormat('@').setValues(cmtVals);
       }
     }
   }
   return updatedCount;
 }
 
+const GAS_SCRIPT_VERSION = '8.0.2';
+
 function doGet() {
   return ContentService.createTextOutput(JSON.stringify({
     success: true,
-    message: 'Google Apps Script (v8) активен и готов к работе'
+    scriptVersion: GAS_SCRIPT_VERSION,
+    message: 'Google Apps Script (v' + GAS_SCRIPT_VERSION + ') активен и готов к работе'
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -896,6 +904,7 @@ function doPost(e) {
 
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
+        scriptVersion: GAS_SCRIPT_VERSION,
         mainOk: mainOk,
         mainErr: mainErr,
         partnersTotal: partnersTotal,
@@ -1031,7 +1040,7 @@ function doPost(e) {
       const sheetRowsCache = {};
       ss.getSheets().forEach(function(sh) {
         const shName = String(sh.getName() || '').trim();
-        if (shName.toLowerCase() === 'лог') return;
+        if (isServiceSheetName(shName)) return;
         const lr = sh.getLastRow();
         if (lr < 2) return;
 
@@ -1499,9 +1508,10 @@ function doPost(e) {
       sh.getRange(1, 1, Math.max(sh.getMaxRows(), chunks.length + 2), 2).clearContent();
       sh.getRange(1, HISTORY_START_COL, sh.getMaxRows(), MAX_HISTORY).clearContent();
 
+      sh.getRange(1, 1, 1, 1).setNumberFormat('@');
       sh.getRange(1, 1, 1, 2).setValues([[updatedAt, chunks.length]]);
-      sh.getRange(2, 1, chunks.length, 1).setValues(chunks);
-      if (savedScriptUrl) sh.getRange(1, 3).setValue(savedScriptUrl);
+      sh.getRange(2, 1, chunks.length, 1).setNumberFormat('@').setValues(chunks);
+      if (savedScriptUrl) sh.getRange(1, 3).setNumberFormat('@').setValue(savedScriptUrl);
 
       let maxHistRows = 2;
       for (let i = 0; i < newHistory.length; i++) {
@@ -1523,7 +1533,7 @@ function doPost(e) {
         }
         histOut.push(rowArr);
       }
-      sh.getRange(1, HISTORY_START_COL, maxHistRows, MAX_HISTORY).setValues(histOut);
+      sh.getRange(1, HISTORY_START_COL, maxHistRows, MAX_HISTORY).setNumberFormat('@').setValues(histOut);
 
       ensureScriptUrlInSettings(ss, payload.scriptUrl);
       try { if (!sh.isSheetHidden()) sh.hideSheet(); } catch (_) {}
@@ -1810,19 +1820,21 @@ function doPost(e) {
         for (let c = 0; c < lw.length; c++) logSheet.setColumnWidth(c + 1, lw[c]);
       }
       const row = [
-        String(payload.date || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy')),
-        String(payload.stage || ''),
-        String(payload.startedAt || ''),
-        String(payload.finishedAt || ''),
-        String(payload.durationText || ''),
+        safeSheetText(String(payload.date || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy'))),
+        safeSheetText(String(payload.stage || '')),
+        safeSheetText(String(payload.startedAt || '')),
+        safeSheetText(String(payload.finishedAt || '')),
+        safeSheetText(String(payload.durationText || '')),
         Number(payload.sent) || 0,
         Number(payload.dup) || 0,
         Number(payload.err) || 0,
         Number(payload.noCity) || 0,
-        String(payload.threadsInfo || ''),
-        String(payload.note || '')
+        safeSheetText(String(payload.threadsInfo || '')),
+        safeSheetText(String(payload.note || ''))
       ];
       const nextR = logSheet.getLastRow() + 1;
+      logSheet.getRange(nextR, 1, 1, 5).setNumberFormat('@');
+      logSheet.getRange(nextR, 10, 1, 2).setNumberFormat('@');
       logSheet.getRange(nextR, 1, 1, LOG_HEADER.length).setValues([row]).setVerticalAlignment('middle');
       logSheet.getRange(nextR, 1, 1, 10).setHorizontalAlignment('center');
       logSheet.getRange(nextR, 11, 1, 1).setHorizontalAlignment('left');

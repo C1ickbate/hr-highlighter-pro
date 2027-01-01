@@ -127,19 +127,34 @@ if (!isKuper) {
   }
 
   let landingAutoSubmitEnabled = false;
+  let landingAutoSubmitLoaded = false;
+  let landingAutoSubmitPromise = null;
+  function ensureLandingAutoSubmitLoaded() {
+    if (landingAutoSubmitLoaded) return Promise.resolve();
+    if (landingAutoSubmitPromise) return landingAutoSubmitPromise;
+    landingAutoSubmitPromise = new Promise((resolve) => {
+      chrome.storage.local.get(['landingAutoSubmitEnabled'], (res) => {
+        landingAutoSubmitEnabled = !!(res && res.landingAutoSubmitEnabled === true);
+        landingAutoSubmitLoaded = true;
+        resolve();
+      });
+    });
+    return landingAutoSubmitPromise;
+  }
   const landingAutoSubmitReady = new Promise((resolve) => {
     const manualHashData = parseHrManualHash();
-    chrome.storage.local.get(['landingAutoSubmitEnabled'], (res) => {
-      landingAutoSubmitEnabled = res.landingAutoSubmitEnabled === true;
-      if (manualHashData) {
+    if (manualHashData) {
+      ensureLandingAutoSubmitLoaded().then(() => {
         chrome.runtime.sendMessage({ action: 'registerManualSheetFill', data: manualHashData }, () => {
           void chrome.runtime.lastError;
           resolve();
         });
-      } else {
-        resolve();
-      }
-    });
+      });
+    } else if (isExtensionWorkPage) {
+      ensureLandingAutoSubmitLoaded().then(resolve);
+    } else {
+      resolve();
+    }
   });
 
   function getSubmitButtons() {
@@ -2553,6 +2568,7 @@ if (!isKuper) {
     const isKnownSite = isKuperCpaTracker || isKuperRabota || isLarina || isRabotaVkusvill || isVkusvill || isLeadsTracker || isYandexForms || isEfin || isStaffJet;
 
     const startTargetHandler = (hasActiveMacro) => {
+      ensureLandingAutoSubmitLoaded();
       if (hasActiveMacro) {
         setTimeout(() => { try { watchLandingAfterFail(); } catch (_) {} }, 8000);
       }
@@ -2582,6 +2598,10 @@ if (!isKuper) {
         initMacro();
       }
     };
+
+    if (window !== window.top && !isKnownSite && !document.querySelector('form, input')) {
+      return;
+    }
 
     try {
       chrome.runtime.sendMessage({ action: 'hasPendingMacro' }, (res) => {
@@ -2803,7 +2823,7 @@ if (!isKuper) {
     const s = String(word || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я]/g, '');
     if (!s || s.length < 2) return true;
     if (JUNK_NAME_WORDS_CT.has(s)) return true;
-    if (/(.){2,}/.test(s)) return true;
+    if (/(.)\1{2,}/.test(s)) return true;
     return false;
   }
 
@@ -2830,7 +2850,7 @@ if (!isKuper) {
   const blockMatchedRules = new WeakMap(); // block -> [{ rule, cityToPass, useCarousel }]
 
   const SHEET_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>`;
-  const TO_TABLE_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><polyline points="9 15 12 18 15 15"></polyline></svg>`;
+  const TO_TABLE_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><circle cx="12" cy="12" r="3"></circle><path d="m16 16-1.9-1.9"></path></svg>`;
   const PLANE_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
   const CHIP_BANG_SVG = `<svg class="kuper-chip-bang" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#fff"></circle><line x1="12" y1="6.8" x2="12" y2="13.4" stroke="#475569" stroke-width="2.6" stroke-linecap="round"></line><circle cx="12" cy="17" r="1.5" fill="#475569"></circle></svg>`;
   const CHIP_PAUSE_SVG = `<svg class="kuper-chip-pause" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#fff"></circle><line x1="9.5" y1="7.5" x2="9.5" y2="16.5" stroke="#d97706" stroke-width="2.6" stroke-linecap="round"></line><line x1="14.5" y1="7.5" x2="14.5" y2="16.5" stroke="#d97706" stroke-width="2.6" stroke-linecap="round"></line></svg>`;
@@ -3747,14 +3767,22 @@ if (!isKuper) {
     const oldYellow = chip.querySelector('.kuper-chip-yellow');
     if (oldYellow) oldYellow.remove();
 
+    const fmtSheetTs = (rawVal) => {
+      const s = String(rawVal || '').trim();
+      if (!s || /^\d{2}\.\d{2}\.\d{4}/.test(s) || !/GMT/i.test(s)) return s;
+      const d = new Date(s.replace(/\s*\([^)]*\)\s*$/, '').trim());
+      if (isNaN(d.getTime())) return s;
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
     const tipParts = [];
     if (sheetInfo && sheetInfo.status) {
       const targetSuffix = (sheetInfo.status.toLowerCase() === 'отправлено')
         ? (isRulePartnerTarget(rule) ? ' (в таблицу)' : ' (на лендинг)')
         : '';
       tipParts.push(`Статус: ${sheetInfo.status}${targetSuffix}`);
-      if (sheetInfo.addedAt) tipParts.push(`В базе: ${sheetInfo.addedAt}`);
-      if (sheetInfo.updatedAt) tipParts.push(`Обновлён: ${sheetInfo.updatedAt}`);
+      if (sheetInfo.addedAt) tipParts.push(`В базе: ${fmtSheetTs(sheetInfo.addedAt)}`);
+      if (sheetInfo.updatedAt) tipParts.push(`Обновлён: ${fmtSheetTs(sheetInfo.updatedAt)}`);
     }
     if (limit != null) {
       tipParts.push(`Спаршено за день: ${parsedDayCount} · Лимит: ${limit} (отправлено: ${ruleSent(rule)})`);
@@ -5963,14 +5991,8 @@ if (!isKuper) {
           }
         }
 
-        // Независимая проверка фильтра "Таблицы" — может совпасть даже если ни одно правило "Лендинга" не подошло
+        // Независимая проверка фильтра "Таблицы" отключена (оставлена null для совместимости)
         let tableMatch = null;
-        if (false) {
-          const tableHits = matchSets(tableSettings, block, cityFingerprint, detectedRole);
-          if (tableHits.length) {
-              tableMatch = { hits: tableHits, cityToPass: tableHits[0].cityToPass, useCarousel: tableHits[0].useCarousel, cityIndex: tableHits[0].cityIndex };
-          }
-        }
 
         if (matchedRules.length === 0 && !tableMatch) { clearHighlight(block); clearTableOnlyBlock(block); clearPendingBlock(block); return; }
 
@@ -6364,13 +6386,10 @@ if (!isKuper) {
       queueNavRightClick();
       return;
     }
-    // ПКМ по «Автоотправке» — переключение автоотправки карточки
+    // ПКМ по кнопке «В Базу данных» — не подменяем иконку старым обработчиком автоотправки
     const autoBtn = e.target.closest('.kuper-auto-submit-btn');
     if (autoBtn) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if (autoBtn.disabled || autoBtn.classList.contains('is-inactive')) return;
-      const block = autoBtn.closest('[class*="styles_rootItem__"]');
-      if (block) setAutoSubmitState(block, autoBtn, block.dataset.autoSubmit !== 'true');
       return;
     }
     // ПКМ по «Таблице» — вкл/выкл выгрузку в таблицу (как автоотправка)

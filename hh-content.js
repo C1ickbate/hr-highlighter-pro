@@ -388,7 +388,48 @@
     if (!parts.length || isJunkFullName(parts.join(' '))) {
       return { isValid: false, cleanName: '', gender: '' };
     }
-    const formatted = parts.slice(0, 2).map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+    const patRe = /(вич|ыч|вна|чна|ична|оглы|кызы)$/i;
+    const surRe = /(ов|ова|ев|ева|ёв|ёва|ин|ина|ын|ына|ский|ская|цкий|цкая|ой|ая|ий|ый|енко|чук|щук|ук|юк|дзе|швили|ян|янц|ович|евич)$/i;
+    const cap = (w) => String(w || '').split('-').map(seg => seg ? (seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase()) : '').join('-');
+    let firstName = '';
+    let lastName = '';
+    if (parts.length >= 3) {
+      if (patRe.test(parts[2])) {
+        lastName = parts[0];
+        firstName = parts[1];
+      } else if (patRe.test(parts[1])) {
+        firstName = parts[0];
+        lastName = parts[2];
+      } else {
+        const pair = parts.filter(p => !patRe.test(p)).slice(0, 2);
+        if (pair.length === 2) {
+          const s0 = surRe.test(pair[0]);
+          const s1 = surRe.test(pair[1]);
+          if (s0 && !s1) { lastName = pair[0]; firstName = pair[1]; }
+          else if (s1 && !s0) { firstName = pair[0]; lastName = pair[1]; }
+          else { lastName = pair[0]; firstName = pair[1]; }
+        } else {
+          firstName = pair[0] || parts[0];
+        }
+      }
+    } else if (parts.length === 2) {
+      if (patRe.test(parts[1])) {
+        firstName = parts[0];
+        lastName = '';
+      } else if (patRe.test(parts[0])) {
+        firstName = parts[1];
+        lastName = '';
+      } else {
+        const s0 = surRe.test(parts[0]);
+        const s1 = surRe.test(parts[1]);
+        if (s0 && !s1) { lastName = parts[0]; firstName = parts[1]; }
+        else if (s1 && !s0) { firstName = parts[0]; lastName = parts[1]; }
+        else { lastName = parts[0]; firstName = parts[1]; }
+      }
+    } else {
+      firstName = parts[0];
+    }
+    const formatted = [firstName, lastName].filter(Boolean).map(cap).join(' ');
     return { isValid: true, cleanName: formatted, gender: '' };
   }
 
@@ -422,7 +463,7 @@
         const fn = String(r.firstName || '').trim();
         let ln = String(r.lastName || '').trim();
         if (fn && ln && normalizeTextKey(fn) === normalizeTextKey(ln)) ln = '';
-        const clean = [ln, fn].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
+        const clean = [fn, ln].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
         const isValid = r.isValid !== false && !!clean && !isJunkFullName(clean);
         const g = genderKeyToRu(r.gender) || cardGender || '';
         const out = { isValid, cleanName: isValid ? clean : '', gender: g };
@@ -436,8 +477,8 @@
       const ddRes = await new Promise(resolve => {
         chrome.runtime.sendMessage({
           action: 'fetchDaData',
-          query: rawName,
-          mode: cfg.dadataMode || 'suggest',
+          name: rawName,
+          mode: cfg.dadataMode === 'pro' ? 'pro' : 'free',
           key: cfg.dadataKey,
           secret: cfg.dadataSecret || ''
         }, resp => {
@@ -446,14 +487,25 @@
         });
       });
       if (ddRes && ddRes.data) {
-        const d = ddRes.data;
-        const nameParts = [d.surname, d.name].filter(Boolean);
-        const clean = nameParts.join(' ').trim() || String(d.result || '').trim();
-        const isValid = !!clean && !isJunkFullName(clean);
-        const g = genderKeyToRu(d.gender) || cardGender || '';
-        const out = { isValid, cleanName: isValid ? clean : '', gender: g };
-        hhNameCache[rawName] = out;
-        return out;
+        let d = null;
+        if (Array.isArray(ddRes.data)) {
+          d = ddRes.data[0] || null;
+        } else if (Array.isArray(ddRes.data.suggestions) && ddRes.data.suggestions[0]) {
+          d = ddRes.data.suggestions[0].data || null;
+        } else if (typeof ddRes.data === 'object') {
+          d = ddRes.data;
+        }
+        if (d) {
+          const fn = String(d.name || '').trim();
+          let ln = String(d.surname || '').trim();
+          if (fn && ln && normalizeTextKey(fn) === normalizeTextKey(ln)) ln = '';
+          const clean = [fn, ln].filter(Boolean).join(' ').trim();
+          const isValid = !!clean && !isJunkFullName(clean);
+          const g = genderKeyToRu(d.gender) || cardGender || '';
+          const out = { isValid, cleanName: isValid ? clean : '', gender: g };
+          hhNameCache[rawName] = out;
+          return out;
+        }
       }
     }
 
@@ -491,7 +543,7 @@
             const fn = String(r.firstName || '').trim();
             let ln = String(r.lastName || '').trim();
             if (fn && ln && normalizeTextKey(fn) === normalizeTextKey(ln)) ln = '';
-            const clean = [ln, fn].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
+            const clean = [fn, ln].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
             const isValid = r.isValid !== false && !!clean && !isJunkFullName(clean);
             hhNameCache[raw] = { isValid, cleanName: isValid ? clean : '', gender: genderKeyToRu(r.gender) };
           } else {
@@ -549,8 +601,11 @@
 
   function getRuleEffectiveLink(rule) {
     if (!rule) return '';
-    if (rule.destMode === 'sheet') return '';
-    return String(rule.link || '').trim();
+    if (rule.targetType === 'sheet' || rule.destMode === 'sheet') return '';
+    if (rule.partnerSheetUrl && String(rule.partnerSheetUrl).trim()) return '';
+    const link = String(rule.link || '').trim();
+    if (!link || link.toLowerCase().includes('docs.google.com/spreadsheets')) return '';
+    return link;
   }
 
   function parseCityForRule(rule, candCity) {
@@ -580,9 +635,9 @@
   function splitCleanName(fullName) {
     const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
-      return { lastName: parts[0], firstName: parts[1] };
+      return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
     }
-    return { lastName: '', firstName: parts[0] || '' };
+    return { firstName: parts[0] || '', lastName: '' };
   }
 
   function candidateMatchesHhRule(rule, cand) {
@@ -591,7 +646,7 @@
     const curCount = Number(cand.counts && cand.counts[rule.id]) || 0;
     if (lim !== null && curCount >= lim) return false;
 
-    if (rule.strictFio) {
+    if (rule.strictNameCheck) {
       const tokens = String(cand.cleanName || '').trim().split(/\s+/).filter(Boolean);
       if (tokens.length < 2) return false;
     }
@@ -789,7 +844,7 @@
     const matched = [];
     for (let i = 0; i < activeRules.length; i++) {
       const rule = activeRules[i];
-      if (rule.strictFio && nameTokens.length < 2) continue;
+      if (rule.strictNameCheck && nameTokens.length < 2) continue;
       const sets = (Array.isArray(rule.sets) && rule.sets.length)
         ? rule.sets
         : [{ genders: rule.genders || [], cities: rule.cities || [] }];
@@ -1272,8 +1327,9 @@
         const r = byRaw[raw];
         if (r) {
           const fn = String(r.firstName || '').trim();
-          const ln = String(r.lastName || '').trim();
-          const clean = [ln, fn].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
+          let ln = String(r.lastName || '').trim();
+          if (fn && ln && normalizeTextKey(fn) === normalizeTextKey(ln)) ln = '';
+          const clean = [fn, ln].filter(Boolean).join(' ').trim() || String(r.cleanName || r.name || '').trim();
           const isValid = r.isValid !== false && !!clean && !isJunkFullName(clean);
           hhNameCache[raw] = { isValid, cleanName: isValid ? clean : '', gender: genderKeyToRu(r.gender) };
         }

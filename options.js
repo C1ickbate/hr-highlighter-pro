@@ -30,14 +30,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initTabs();
   initLandingUI();
   restoreOptions();
-  const draftResetBtn = document.querySelector('.draft-reset-btn');
-  if (draftResetBtn) draftResetBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    clearCandidateLog();
-  });
-
-
-  // Кнопка-переключатель источника (Kuper ↔ HeadHunter) в нижнем док-баре
   const dockSourceBtn = document.getElementById('dock-source-toggle-btn');
   function applySourceModeToUI(mode) {
     const m = mode === 'hh' ? 'hh' : 'kuper';
@@ -54,6 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dbTitle) dbTitle.textContent = m === 'hh' ? 'БАЗА ДАННЫХ · HH' : 'БАЗА ДАННЫХ · KUPER';
     if (typeof syncHubModeUI === 'function') syncHubModeUI();
   }
+  window.__applySourceModeToUI = applySourceModeToUI;
 
   function reloadActiveProfileUI() {
     chrome.storage.local.get(['tableSettings', 'tableSendCount', 'landingLastCandidate', 'tableLastCandidate', 'landingTimeWindow', 'parseTimeWindow', 'autoTimeWindow', 'hubSavedModes'], (r) => {
@@ -68,7 +61,6 @@ document.addEventListener('DOMContentLoaded', () => {
       if (typeof tableLastCandidate !== 'undefined') tableLastCandidate = r.tableLastCandidate || null;
       if (typeof fillLastRow === 'function') {
         fillLastRow(document.getElementById('landing-last-row'), landingLastCandidate);
-        fillLastRow(document.getElementById('table-last-row'), tableLastCandidate, { showFilters: false });
       }
       if (r.hubSavedModes && typeof r.hubSavedModes === 'object') {
         hubModeParse = !!r.hubSavedModes.parse;
@@ -97,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (dockSourceBtn) {
     dockSourceBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
       const curMode = document.documentElement.getAttribute('data-source') === 'hh' ? 'hh' : 'kuper';
       const targetMode = curMode === 'hh' ? 'kuper' : 'hh';
       chrome.runtime.sendMessage({ action: 'switchSourceMode', mode: targetMode }, (resp) => {
@@ -303,7 +296,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       let bodyHtml = '';
       if (!filterRows.length) {
-        bodyHtml = '<div style="text-align:center; color:var(--text-muted); font-size:12px; padding:18px 8px;">Пока нет данных за выбранный период. Данные появятся после автоотправки.</div>';
+        bodyHtml = '<div style="text-align:center; color:var(--muted); font-size:12px; padding:18px 8px;">Пока нет данных за выбранный период. Данные появятся после автоотправки.</div>';
       } else {
         const totIssues = totErr + totNoCity;
         const totAll = totSent + totDup + totIssues;
@@ -342,8 +335,7 @@ document.addEventListener('DOMContentLoaded', () => {
           ev.stopPropagation();
           const fname = el.getAttribute('data-jump-filter') || '';
           if (!fname) return;
-          if (notifWrap) notifWrap.classList.remove('open');
-          if (notifBtn) notifBtn.classList.remove('is-active');
+          setNotifOpen(false);
           focusRuleCardFromNotif('', fname);
         });
       });
@@ -416,8 +408,28 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
     if (!target) return;
-    target.classList.remove('collapsed');
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (target.classList.contains('search-hidden')) {
+      filterOnlyActive = false;
+      filterAttentionOnly = false;
+      const sBtn = document.getElementById('landing-search-btn');
+      if (sBtn) sBtn.classList.remove('search-on', 'attention-only-on');
+      const sInp = document.getElementById('landing-search');
+      if (sInp) sInp.value = '';
+      applyLandingFilter();
+    }
+    let prev = target.previousElementSibling;
+    while (prev && !prev.classList.contains('group-caption')) {
+      prev = prev.previousElementSibling;
+    }
+    if (prev && prev.classList.contains('collapsed')) {
+      setGroupCollapsed(prev, false);
+    }
+    target.classList.remove('collapsed', 'group-folded');
+    saveOptionsView();
+    layoutRulesMasonry();
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
     target.classList.add('notif-flash');
     setTimeout(() => target.classList.remove('notif-flash'), 2200);
   }
@@ -478,6 +490,8 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       paintNotifDot(0, false);
       chrome.storage.local.set({ notificationUnread: 0, notificationUnreadErr: false });
+    } else if (typeof disarmConfirmBtn === 'function' && notifClearBtn) {
+      disarmConfirmBtn(notifClearBtn);
     }
   }
   window.__closeNotifCenter = () => setNotifOpen(false);
@@ -500,10 +514,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (notifClearBtn) {
     notifClearBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      chrome.storage.local.set({ notificationHistory: [], hrErrorLog: [], notificationUnread: 0, notificationUnreadErr: false }, () => {
-        renderNotifList([]);
-        paintNotifDot(0, false);
-      });
+      triggerTwoClickConfirm(notifClearBtn, () => {
+        chrome.storage.local.set({ notificationHistory: [], hrErrorLog: [], notificationUnread: 0, notificationUnreadErr: false }, () => {
+          renderNotifList([]);
+          paintNotifDot(0, false);
+        });
+      }, { confirmTitle: 'Нажмите ещё раз, чтобы очистить историю и лог ошибок' });
     });
   }
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -542,23 +558,23 @@ document.addEventListener('DOMContentLoaded', () => {
   initGeminiUI();
   updateStats(); 
   
-  const addBtn = document.getElementById('add-rule');
-  if (addBtn) addBtn.addEventListener('click', () => {
-    const newRuleEl = addRuleDOM();
-    saveOptions();
-    if (newRuleEl) {
-      newRuleEl.classList.remove('collapsed');
-      newRuleEl.querySelectorAll('textarea').forEach(ta => autoResizeTextarea(ta));
-      saveOptionsView();
-      requestAnimationFrame(() => {
-        newRuleEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        const ni = newRuleEl.querySelector('.rule-name');
-        if (ni) ni.focus();
-      });
-    }
-  });
   const addGroupBtn = document.getElementById('add-group');
   if (addGroupBtn) addGroupBtn.addEventListener('click', () => addGroup());
+  const emptyAddRuleBtn = document.getElementById('empty-add-rule-btn');
+  if (emptyAddRuleBtn) emptyAddRuleBtn.addEventListener('click', () => {
+    if (document.documentElement.classList.contains('run-locked')) return;
+    let targetBtn = document.querySelector('#rules-container .group-caption.is-sink .group-add-rule-btn')
+      || document.querySelector('#rules-container .group-caption .group-add-rule-btn');
+    if (!targetBtn) {
+      const rc = document.getElementById('rules-container');
+      if (rc) {
+        const sinkCap = createGroupCaption({ sink: true });
+        rc.appendChild(sinkCap);
+        targetBtn = sinkCap.querySelector('.group-add-rule-btn');
+      }
+    }
+    if (targetBtn) targetBtn.click();
+  });
   const searchBtn = document.getElementById('landing-search-btn');
   const searchInput = document.getElementById('landing-search');
   if (searchBtn) {
@@ -608,13 +624,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   if (searchInput) searchInput.addEventListener('input', applyLandingFilter);
   const landingPanel = document.getElementById('tab-landing');
-  if (landingPanel) {
-    landingPanel.addEventListener('click', (e) => {
-      if (!landingPanel.classList.contains('search-open')) return;
-      if (e.target.closest('#landing-search-row') || e.target.closest('#landing-search-btn')) return;
-      setLandingSearchOpen(false);
-    });
-  }
+  document.addEventListener('click', (e) => {
+    if (!landingPanel || !landingPanel.classList.contains('search-open')) return;
+    if (e.target.closest('#landing-search-row') || e.target.closest('#landing-search-btn')) return;
+    setLandingSearchOpen(false);
+  });
   const scroller = document.querySelector('.content-scrollable');
   let scrollSaveTimer = null;
   if (scroller) {
@@ -631,9 +645,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (suppressSearchScrollClose) return;
       const ae = document.activeElement;
       if (ae && ae.closest && ae.closest('.landing-export-row.open, .landing-search-row.open')) return;
-      if (document.querySelector('#hr-drawer-popover.open:hover')) return;
+      if (document.querySelector('.landing-export-row.open:hover, .notif-popover-wrap.open:hover')) return;
       closeAllLandingPopovers();
-      setLastRowOpen(document.getElementById('table-last-row'), document.getElementById('table-last-btn'), false);
     });
   }
   window.addEventListener('beforeunload', (e) => {
@@ -649,8 +662,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const landingLastBtn = document.getElementById('landing-last-btn');
   const landingLastRow = document.getElementById('landing-last-row');
-  const tableLastBtn = document.getElementById('table-last-btn');
-  const tableLastRow = document.getElementById('table-last-row');
   const landingServicesBtn = document.getElementById('landing-services-btn');
   const landingServicesRow = document.getElementById('landing-services-row');
   if (landingServicesBtn && landingServicesRow) {
@@ -671,6 +682,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (next) closeAllLandingPopovers('table');
       landingTableRow.classList.toggle('open', next);
       landingTableBtn.classList.toggle('excel-on', next);
+      if (next && typeof window.__syncGasVersionHintUI === 'function') {
+        window.__syncGasVersionHintUI(true);
+      }
     });
     landingTableBtn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -699,128 +713,59 @@ document.addEventListener('DOMContentLoaded', () => {
     fillLastRow(landingLastRow, landingLastCandidate);
     setLastRowOpen(landingLastRow, landingLastBtn, next);
   });
-  if (tableLastBtn) tableLastBtn.addEventListener('click', () => {
-    fillLastRow(tableLastRow, tableLastCandidate, { showFilters: false });
-    setLastRowOpen(tableLastRow, tableLastBtn, !tableLastRow.classList.contains('open'));
-  });
   const selectionInside = (row) => {
     const sel = window.getSelection();
     return !!(sel && !sel.isCollapsed && row && row.contains(sel.anchorNode));
   };
-  ['landing', 'table'].forEach((which) => {
-    const ids = exportIds(which);
-    const exportBtn = document.getElementById(ids.btn);
-    if (exportBtn) exportBtn.addEventListener('click', () => {
-      const row = document.getElementById(ids.row);
-      setCandidateExportOpen(!(row && row.classList.contains('open')), which);
-    });
-    const exportTodayBtn = document.getElementById(ids.today);
-    if (exportTodayBtn) exportTodayBtn.addEventListener('click', () => exportCandidatesForDay(new Date()));
-    const exportGoBtn = document.getElementById(ids.go);
-    if (exportGoBtn) exportGoBtn.addEventListener('click', exportCandidatesForRange);
-    const exportCal = document.getElementById(ids.cal);
-    if (exportCal) exportCal.addEventListener('click', onExportCalendarClick);
-  });
-  ['hub-from', 'hub-to', 'table-clock-from', 'table-clock-to'].forEach((id) => {
+  ['hub-from', 'hub-to'].forEach((id) => {
     bindClockMask(document.getElementById(id));
-  });
-  ['landing', 'table'].forEach((which) => {
-    const ids = clockIds(which);
-    const clockBtn = document.getElementById(ids.btn);
-    if (clockBtn) clockBtn.addEventListener('click', () => {
-      const row = document.getElementById(ids.row);
-      setLandingClockOpen(!(row && row.classList.contains('open')), which);
-    });
-    const clockCal = document.getElementById(ids.cal);
-    if (clockCal) clockCal.addEventListener('click', onLandingClockClick);
-    const clockSave = document.getElementById(ids.save);
-    if (clockSave) clockSave.addEventListener('click', () => saveLandingClock(which));
   });
   chrome.storage.local.get('landingTimeWindow', (res) => {
     landingTimeWindow = normalizeLandingClock(res.landingTimeWindow);
     paintLandingClockButton();
   });
-  if (landingPanel) {
-    landingPanel.addEventListener('click', (e) => {
-      const hubRow = document.getElementById('landing-hub-row');
-      if (hubRow && hubRow.classList.contains('open')) {
-        if (e.target.isConnected && !e.target.closest('#landing-hub-row') && !e.target.closest('#landing-hub-btn')) {
-          setHubRowOpen(false);
-        }
+  document.addEventListener('click', (e) => {
+    const hubRow = document.getElementById('landing-hub-row');
+    if (hubRow && hubRow.classList.contains('open')) {
+      if (e.target.isConnected && !e.target.closest('#landing-hub-row') && !e.target.closest('#landing-hub-btn')) {
+        setHubRowOpen(false);
       }
-      const svcRow = document.getElementById('landing-services-row');
-      if (svcRow && svcRow.classList.contains('open')) {
-        if (e.target.isConnected && !e.target.closest('#landing-services-row') && !e.target.closest('#landing-services-btn') && !selectionInside(svcRow)) {
-          svcRow.classList.remove('open');
-          const sb = document.getElementById('landing-services-btn');
-          if (sb) sb.classList.remove('services-on');
-        }
+    }
+    const svcRow = document.getElementById('landing-services-row');
+    if (svcRow && svcRow.classList.contains('open')) {
+      if (e.target.isConnected && !e.target.closest('#landing-services-row') && !e.target.closest('#landing-services-btn') && !selectionInside(svcRow)) {
+        svcRow.classList.remove('open');
+        const sb = document.getElementById('landing-services-btn');
+        if (sb) sb.classList.remove('services-on');
       }
-      const tblRow = document.getElementById('landing-table-row');
-      if (tblRow && tblRow.classList.contains('open')) {
-        if (e.target.isConnected && !e.target.closest('#landing-table-row') && !e.target.closest('#landing-table-btn') && !selectionInside(tblRow)) {
-          tblRow.classList.remove('open');
-          const tb = document.getElementById('landing-table-btn');
-          if (tb) tb.classList.remove('excel-on');
-        }
+    }
+    const tblRow = document.getElementById('landing-table-row');
+    if (tblRow && tblRow.classList.contains('open')) {
+      if (e.target.isConnected && !e.target.closest('#landing-table-row') && !e.target.closest('#landing-table-btn') && !selectionInside(tblRow)) {
+        tblRow.classList.remove('open');
+        const tb = document.getElementById('landing-table-btn');
+        if (tb) tb.classList.remove('excel-on');
       }
-    });
-  }
-  if (landingPanel) {
-    landingPanel.addEventListener('click', (e) => {
-      const exportRow = document.getElementById('landing-export-row');
-      if (!exportRow || !exportRow.classList.contains('open')) return;
-      if (!e.target.isConnected) return;
-      if (e.target.closest('#landing-export-row') || e.target.closest('#landing-export-candidates')) return;
-      setCandidateExportOpen(false);
-    });
-  }
-  if (landingPanel) {
-    landingPanel.addEventListener('click', (e) => {
-      if (!landingLastRow || !landingLastRow.classList.contains('open')) return;
-      if (e.target.closest('#landing-last-row') || e.target.closest('#landing-last-btn')) return;
-      if (selectionInside(landingLastRow)) return;
-      setLastRowOpen(landingLastRow, landingLastBtn, false);
-    });
-  }
-  const tablePanel = document.getElementById('tab-table');
-  if (tablePanel) {
-    tablePanel.addEventListener('click', (e) => {
-      const clockRow = document.getElementById('table-clock-row');
-      if (!clockRow || !clockRow.classList.contains('open')) return;
-      if (!e.target.isConnected) return;
-      if (e.target.closest('#table-clock-row') || e.target.closest('#table-clock-btn')) return;
-      setLandingClockOpen(false);
-    });
-    tablePanel.addEventListener('click', (e) => {
-      const exportRow = document.getElementById('table-export-row');
-      if (!exportRow || !exportRow.classList.contains('open')) return;
-      if (!e.target.isConnected) return;
-      if (e.target.closest('#table-export-row') || e.target.closest('#table-export-candidates')) return;
-      setCandidateExportOpen(false);
-    });
-  }
-  if (tablePanel) {
-    tablePanel.addEventListener('click', (e) => {
-      if (!tableLastRow || !tableLastRow.classList.contains('open')) return;
-      if (e.target.closest('#table-last-row') || e.target.closest('#table-last-btn')) return;
-      if (selectionInside(tableLastRow)) return;
-      setLastRowOpen(tableLastRow, tableLastBtn, false);
-    });
-  }
+    }
+    if (landingLastRow && landingLastRow.classList.contains('open')) {
+      if (!e.target.closest('#landing-last-row') && !e.target.closest('#landing-last-btn') && !selectionInside(landingLastRow)) {
+        setLastRowOpen(landingLastRow, landingLastBtn, false);
+      }
+    }
+  });
 
   const exportRulesBtn = document.getElementById('export-rules-btn');
-  const exportTableBtn = document.getElementById('export-table-btn');
   if (exportRulesBtn) {
-    exportRulesBtn.addEventListener('click', () => {
+    exportRulesBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (typeof window.__pushCloudBackup === 'function') window.__pushCloudBackup();
     });
     exportRulesBtn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       openExportPcChoiceMenu();
     });
   }
-  if (exportTableBtn) exportTableBtn.addEventListener('click', openExportPcChoiceMenu);
 
   const importFileInput = document.getElementById('import-file-input');
   const importRulesBtn = document.getElementById('import-rules-btn');
@@ -1091,7 +1036,7 @@ function appendSetBlock(host, set, main) {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
         </button>
       </div>
-      <textarea class="cities" placeholder="">${cities.join('\n')}</textarea>
+      <textarea class="cities" placeholder=""></textarea>
     </div>
     <div class="field-label">Этап и результат</div>
     <div class="stage-host"></div>
@@ -1100,6 +1045,7 @@ function appendSetBlock(host, set, main) {
   block._stageMs = stage;
   block.querySelector('.stage-host').appendChild(stage.el);
   const cityBox = block.querySelector('.cities');
+  cityBox.value = cities.join('\n');
   const cityWrap = block.querySelector('.cities-wrap');
   const copyCitiesBtn = block.querySelector('.cities-copy-btn');
   const expandCitiesBtn = block.querySelector('.cities-expand-btn');
@@ -1111,6 +1057,19 @@ function appendSetBlock(host, set, main) {
     autoResizeTextarea(cityBox);
     syncCityBlockTools(block);
   });
+  cityBox.addEventListener('wheel', (e) => {
+    if (!e.deltaY) return;
+    const maxScroll = cityBox.scrollHeight - cityBox.clientHeight;
+    if (maxScroll <= 1) return;
+    e.preventDefault();
+    const lineH = 18;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    const base = dir > 0
+      ? Math.round(cityBox.scrollTop / lineH) * lineH
+      : Math.ceil(cityBox.scrollTop / lineH) * lineH;
+    const next = Math.max(0, Math.min(maxScroll, base + dir * lineH * 3));
+    cityBox.scrollTop = next;
+  }, { passive: false });
   if (expandCitiesBtn && cityWrap) {
     expandCitiesBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1317,10 +1276,10 @@ function limitNumber(raw) {
 function autoResizeTextarea(ta) {
   if (!ta) return;
   ta.style.height = 'auto';
-  const fullHeight = Math.max(46, ta.scrollHeight + 2);
   const wrap = ta.closest('.cities-wrap');
+  const fullHeight = wrap ? Math.max(36, ta.scrollHeight) : Math.max(46, ta.scrollHeight + 2);
   const expanded = !!(wrap && wrap.classList.contains('is-expanded'));
-  const MAX_COMPACT = 210;
+  const MAX_COMPACT = 180;
   if (wrap && !expanded && fullHeight > MAX_COMPACT) {
     ta.style.height = MAX_COMPACT + 'px';
     ta.style.overflowY = 'auto';
@@ -1387,6 +1346,45 @@ function createMultiSelect({ selected, getOptions, onChange }) {
       menu.appendChild(empty);
       return;
     }
+    let selectAllBtn = null;
+    let clearAllBtn = null;
+    const syncActionBtns = () => {
+      if (!selectAllBtn || !clearAllBtn) return;
+      const selCount = opts.reduce((acc, o) => acc + (selectedSet.has(o.value) ? 1 : 0), 0);
+      selectAllBtn.disabled = selCount >= opts.length;
+      clearAllBtn.disabled = selCount === 0;
+    };
+    if (opts.length >= 4) {
+      const bar = document.createElement('div');
+      bar.className = 'ms-actions';
+      selectAllBtn = document.createElement('button');
+      selectAllBtn.type = 'button';
+      selectAllBtn.className = 'ms-action-btn';
+      selectAllBtn.textContent = 'Выбрать все';
+      selectAllBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        opts.forEach((o) => selectedSet.add(o.value));
+        updateLabel();
+        renderMenu();
+        if (onChange) onChange();
+      });
+      clearAllBtn = document.createElement('button');
+      clearAllBtn.type = 'button';
+      clearAllBtn.className = 'ms-action-btn is-clear';
+      clearAllBtn.textContent = 'Сбросить';
+      clearAllBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        opts.forEach((o) => selectedSet.delete(o.value));
+        updateLabel();
+        renderMenu();
+        if (onChange) onChange();
+      });
+      bar.append(selectAllBtn, clearAllBtn);
+      menu.appendChild(bar);
+      syncActionBtns();
+    }
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = 'ms-items';
     opts.forEach(o => {
       const item = document.createElement('label');
       item.className = 'ms-item';
@@ -1396,6 +1394,7 @@ function createMultiSelect({ selected, getOptions, onChange }) {
       cb.addEventListener('change', () => {
         if (cb.checked) selectedSet.add(o.value); else selectedSet.delete(o.value);
         updateLabel();
+        syncActionBtns();
         if (onChange) onChange();
       });
       const text = document.createElement('span');
@@ -1408,14 +1407,16 @@ function createMultiSelect({ selected, getOptions, onChange }) {
         item.append(dot);
       }
       item.append(text);
-      menu.appendChild(item);
+      itemsWrap.appendChild(item);
     });
+    menu.appendChild(itemsWrap);
   }
 
   toggle.addEventListener('click', () => {
     const willOpen = !root.classList.contains('open');
     root.classList.toggle('open', willOpen);
     if (willOpen) renderMenu();
+    else toggle.blur();
   });
 
   const api = {
@@ -1488,8 +1489,10 @@ function attachClearButton(inputEl, onClear) {
 }
 
 let pendingUndoDelete = null;
-function cancelPendingUndoDelete() {
-  if (pendingUndoDelete && pendingUndoDelete.timer) {
+function cancelPendingUndoDelete(onlyRuleId) {
+  if (!pendingUndoDelete) return;
+  if (onlyRuleId !== undefined && pendingUndoDelete.ruleId !== onlyRuleId) return;
+  if (pendingUndoDelete.timer) {
     clearTimeout(pendingUndoDelete.timer);
   }
   pendingUndoDelete = null;
@@ -1497,7 +1500,7 @@ function cancelPendingUndoDelete() {
   if (toast) toast.hidden = true;
 }
 
-function showUndoDeleteToast(ruleName, onUndo) {
+function showUndoDeleteToast(ruleName, onUndo, ruleId) {
   const toast = document.getElementById('undo-delete-toast');
   const txtEl = document.getElementById('undo-delete-text');
   const btn = document.getElementById('undo-delete-btn');
@@ -1512,7 +1515,7 @@ function showUndoDeleteToast(ruleName, onUndo) {
     pendingUndoDelete = null;
   };
   const timer = setTimeout(finish, 5000);
-  pendingUndoDelete = { timer, onUndo };
+  pendingUndoDelete = { timer, onUndo, ruleId: ruleId != null ? ruleId : null };
   btn.onclick = (e) => {
     e.stopPropagation();
     clearTimeout(timer);
@@ -1743,35 +1746,36 @@ function renderRunReportInto(panelEl, modeFilter) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (isParsingActive || isAutoDispatchActive) return;
-        if (!confirm('Сбросить все счётчики дня (Спарсено, Отправлено и сводку) по всем фильтрам?')) return;
-        ensureCountOffsetsFresh();
-        sendCounts = {};
-        parseCounts = {};
-        sendOffsets = {};
-        parseOffsets = {};
-        landingPrelim = {};
-        chrome.storage.local.set({
-          landingSendCounts: {},
-          landingParseCounts: {},
-          landingSendOffsets: {},
-          landingParseOffsets: {},
-          landingCountOffsetsDate: countOffsetsDate,
-          dailyRuleStats: {},
-          landingPrelim: {}
-        }, () => {
-          const syncDate = formatRuDateFromObj(hubPickedDay || new Date());
-          chrome.runtime.sendMessage({ action: 'syncDailyCountsFromSheet', date: syncDate, force: true }, (sr) => {
-            void chrome.runtime.lastError;
-            if (sr && sr.ok) {
-              if (sr.sendCounts) sendCounts = sr.sendCounts;
-              if (sr.parseCounts) parseCounts = sr.parseCounts;
-              if (sr.rawSendCounts) sheetRawSendCounts = sr.rawSendCounts;
-              if (sr.rawParseCounts) sheetRawParseCounts = sr.rawParseCounts;
-            }
-            document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
-            renderRunReportInto(panelEl, modeFilter);
+        triggerTwoClickConfirm(btn, () => {
+          ensureCountOffsetsFresh();
+          sendCounts = {};
+          parseCounts = {};
+          sendOffsets = {};
+          parseOffsets = {};
+          landingPrelim = {};
+          chrome.storage.local.set({
+            landingSendCounts: {},
+            landingParseCounts: {},
+            landingSendOffsets: {},
+            landingParseOffsets: {},
+            landingCountOffsetsDate: countOffsetsDate,
+            dailyRuleStats: {},
+            landingPrelim: {}
+          }, () => {
+            const syncDate = formatRuDateFromObj(hubPickedDay || new Date());
+            chrome.runtime.sendMessage({ action: 'syncDailyCountsFromSheet', date: syncDate, force: true }, (sr) => {
+              void chrome.runtime.lastError;
+              if (sr && sr.ok) {
+                if (sr.sendCounts) sendCounts = sr.sendCounts;
+                if (sr.parseCounts) parseCounts = sr.parseCounts;
+                if (sr.rawSendCounts) sheetRawSendCounts = sr.rawSendCounts;
+                if (sr.rawParseCounts) sheetRawParseCounts = sr.rawParseCounts;
+              }
+              document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
+              renderRunReportInto(panelEl, modeFilter);
+            });
           });
-        });
+        }, { isText: true, confirmText: 'Точно?', confirmTitle: 'Нажмите ещё раз, чтобы сбросить все счётчики дня' });
       });
     };
     if (!items.length) {
@@ -1880,20 +1884,20 @@ function paintHubDockButton() {
     btn.title = `Автоотправка на паузе (в очереди: ${getAutoPausedDisplayCount()})`;
   } else if (mode === 'standby-chain') {
     btn.classList.add('chain-on', 'is-standby');
-    btn.title = 'Запуск: парсинг и автоотправка | Ожидание запуска | ПКМ — сбросить все счётчики';
+    btn.title = 'Запуск: парсинг и автоотправка | Ожидание запуска | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики';
   } else if (mode === 'standby-auto') {
     btn.classList.add('plane-on', 'is-standby');
-    btn.title = 'Запуск: автоотправка | Ожидание запуска | ПКМ — сбросить все счётчики';
+    btn.title = 'Запуск: автоотправка | Ожидание запуска | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики';
   } else if (mode === 'standby-parse') {
     btn.classList.add('parse-on', 'is-standby');
-    btn.title = 'Запуск: парсинг | Ожидание запуска | ПКМ — сбросить все счётчики';
+    btn.title = 'Запуск: парсинг | Ожидание запуска | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики';
   } else if (rowOpen) {
     btn.classList.add('hub-on');
-    btn.title = 'Управление | Время фильтрации, парсинг и автоотправка | ПКМ — сбросить все счётчики';
+    btn.title = 'Управление | Время фильтрации, парсинг и автоотправка | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики';
   } else if (hasSavedClock) {
-    btn.title = `Управление | Фильтр: ${landingTimeWindow.date}${landingTimeWindow.from || landingTimeWindow.to ? ' ' + (landingTimeWindow.from || '00:00') + '–' + (landingTimeWindow.to || '23:59') : ''} | ПКМ — сбросить все счётчики`;
+    btn.title = `Управление | Фильтр: ${landingTimeWindow.date}${landingTimeWindow.from || landingTimeWindow.to ? ' ' + (landingTimeWindow.from || '00:00') + '–' + (landingTimeWindow.to || '23:59') : ''} | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики`;
   } else {
-    btn.title = 'Управление | Время фильтрации, парсинг и автоотправка | ПКМ — сбросить все счётчики';
+    btn.title = 'Управление | Время фильтрации, парсинг и автоотправка | ПКМ — прогноз по выключенным | СКМ ×2 — сбросить все счётчики';
   }
 }
 
@@ -1923,7 +1927,6 @@ function syncHubModeUI() {
   const windowsInput = document.getElementById('hub-windows');
   const startBtn = document.getElementById('hub-start');
   const resetBtn = document.getElementById('hub-reset');
-  const reportPanel = document.getElementById('hub-report-panel');
 
   const anyRunning = isParsingActive || isAutoDispatchActive;
   const anyPaused = (!isParsingActive && isParsePausedState) || isPauseAutoActive();
@@ -1982,7 +1985,7 @@ function syncHubModeUI() {
     startBtn.disabled = !canPlay;
     if (!canPlay) {
       startBtn.classList.add('is-dimmed');
-      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4.5 19.5 12 7 19.5 7 4.5"></polygon></svg>';
       startBtn.title = 'Выберите режим: Парсинг или Автоотправка';
     } else if (anyRunning) {
       startBtn.classList.add('pause-run');
@@ -1990,15 +1993,15 @@ function syncHubModeUI() {
       startBtn.title = isParsingActive ? 'Пауза парсинга' : 'Пауза автоотправки';
     } else if (anyPaused) {
       startBtn.classList.add('resume-run');
-      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4.5 19.5 12 7 19.5 7 4.5"></polygon></svg>';
       startBtn.title = isParsePausedState ? 'Продолжить парсинг с места паузы' : `Продолжить автоотправку (${getAutoPausedDisplayCount()})`;
     } else if (hubModeAuto) {
       startBtn.classList.add('tone-auto');
-      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4.5 19.5 12 7 19.5 7 4.5"></polygon></svg>';
       startBtn.title = hubModeParse ? 'Запустить парсинг и автоотправку' : 'Запустить автоотправку';
     } else {
       startBtn.classList.add('tone-parse');
-      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+      startBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4.5 19.5 12 7 19.5 7 4.5"></polygon></svg>';
       startBtn.title = 'Запустить парсинг';
     }
   }
@@ -2008,9 +2011,6 @@ function syncHubModeUI() {
     resetBtn.title = isParsePausedState ? 'Сбросить паузу и остановить парсинг' : 'Сбросить паузу и очистить очередь';
   }
 
-  if (reportPanel && reportPanel.classList.contains('open')) {
-    renderRunReportInto(reportPanel, getHubReportFilter());
-  }
   document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
   paintHubDockButton();
   chrome.storage.local.get(['landingQueueCount'], (r) => {
@@ -2033,17 +2033,22 @@ function setBackupDirty(dirty) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const hadConfirm = !!armedConfirmBtn;
+    const openMs = Array.from(document.querySelectorAll('.ms.open'));
+    const openMore = Array.from(document.querySelectorAll('#rules-container .is-more-open'));
     const anyOpen = !!document.querySelector('.landing-export-row.open, .notif-popover-wrap.open, .landing-search-row.open, .last-row.open, #dock-backup-row.open');
-    if (anyOpen) {
+    if (hadConfirm || openMs.length || openMore.length || anyOpen) {
       e.preventDefault();
-      closeAllLandingPopovers();
-      const picker = document.getElementById('db-backup-picker');
-      if (picker) { picker.hidden = true; picker.innerHTML = ''; }
     }
+    disarmConfirmBtn();
+    openMs.forEach((ms) => ms.classList.remove('open'));
+    if (openMore.length) closeAllMoreTrays(null);
+    if (anyOpen) closeAllLandingPopovers();
   }
 });
 
 function closeAllLandingPopovers(except) {
+  disarmConfirmBtn();
   if (except !== 'notif' && typeof window.__closeNotifCenter === 'function') {
     window.__closeNotifCenter();
   }
@@ -2051,11 +2056,7 @@ function closeAllLandingPopovers(except) {
     if (typeof setLandingSearchOpen === 'function') setLandingSearchOpen(false);
   }
   if (except !== 'backup') {
-    const br = document.getElementById('dock-backup-row');
-    if (br) br.classList.remove('open');
-  }
-  if (except !== 'export') {
-    if (typeof setCandidateExportOpen === 'function') setCandidateExportOpen(false);
+    closeDockBackupRow();
   }
   if (except !== 'hub') {
     setHubRowOpen(false);
@@ -2076,6 +2077,11 @@ function closeAllLandingPopovers(except) {
     const tb = document.getElementById('landing-table-btn');
     if (tr) tr.classList.remove('open');
     if (tb) tb.classList.remove('excel-on');
+    const sheetInp = document.getElementById('table-sheet-url');
+    if (sheetInp) sheetInp.classList.remove('needs-fill');
+  }
+  if (except !== 'health' && typeof window.__closeHealthCheckNotice === 'function') {
+    window.__closeHealthCheckNotice();
   }
   if (except !== 'drawer' && typeof window.__closeHrDrawer === 'function') {
     window.__closeHrDrawer();
@@ -2112,11 +2118,7 @@ function setHubRowOpen(open) {
     hubModeAuto = true;
   }
 
-  const reportPanel = document.getElementById('hub-report-panel');
-  const reportBtn = document.getElementById('hub-report-btn');
   const calEl = document.getElementById('hub-cal');
-  if (reportPanel) reportPanel.classList.remove('open');
-  if (reportBtn) reportBtn.classList.remove('is-open');
   if (calEl) calEl.style.display = '';
 
   const baseDate = hubPickedDay || new Date();
@@ -2172,7 +2174,6 @@ function detectNoticeTone(text) {
 }
 
 function applyNoticeBanner(el, text, explicitTone, subText) {
-  if (el && el.classList) el.classList.remove('health-notice');
   if (!el) return;
   const clean = String(text || '').replace(/^[🟢🔴🟡⚠️]+\s*/, '').trim();
   const cleanSub = String(subText || '').trim();
@@ -2196,6 +2197,187 @@ function applyNoticeBanner(el, text, explicitTone, subText) {
   } else {
     if (el.children.length > 0 || el.textContent !== clean) el.textContent = clean;
   }
+}
+
+const HR_SAVED_CHECK_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+const HR_CONFIRM_CHECK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+function flashSavedOk(btn, durationMs) {
+  if (!btn) return;
+  if (!btn.classList.contains('saved-ok')) {
+    btn._savedOrigHtml = btn.innerHTML;
+  }
+  clearTimeout(btn._savedTimer);
+  btn.classList.add('saved-ok');
+  btn.innerHTML = HR_SAVED_CHECK_SVG;
+  btn._savedTimer = setTimeout(() => {
+    btn.classList.remove('saved-ok');
+    if (btn._savedOrigHtml !== undefined) btn.innerHTML = btn._savedOrigHtml;
+  }, durationMs || 1500);
+}
+
+let armedConfirmBtn = null;
+function disarmConfirmBtn(btn) {
+  const target = btn || armedConfirmBtn;
+  if (!target) return;
+  clearTimeout(target._confirmTimer);
+  target._confirmTimer = null;
+  if (target.classList.contains('is-confirming')) {
+    target.classList.remove('is-confirming');
+    if (target._confirmOrigHtml !== undefined) {
+      target.innerHTML = target._confirmOrigHtml;
+      delete target._confirmOrigHtml;
+    }
+    if (target._confirmOrigTitle !== undefined) {
+      if (target._confirmOrigTitle === null) target.removeAttribute('title');
+      else target.setAttribute('title', target._confirmOrigTitle);
+      delete target._confirmOrigTitle;
+    }
+    if (target._confirmOrigAria !== undefined) {
+      if (target._confirmOrigAria === null) target.removeAttribute('aria-label');
+      else target.setAttribute('aria-label', target._confirmOrigAria);
+      delete target._confirmOrigAria;
+    }
+  }
+  if (armedConfirmBtn === target) armedConfirmBtn = null;
+}
+
+function triggerTwoClickConfirm(btn, onConfirm, opts) {
+  if (!btn) return false;
+  const o = opts || {};
+  if (btn.classList.contains('is-confirming')) {
+    disarmConfirmBtn(btn);
+    if (typeof onConfirm === 'function') onConfirm();
+    return true;
+  }
+  if (armedConfirmBtn && armedConfirmBtn !== btn) {
+    disarmConfirmBtn(armedConfirmBtn);
+  }
+  btn._confirmOrigHtml = btn.innerHTML;
+  btn._confirmOrigTitle = btn.hasAttribute('title') ? btn.getAttribute('title') : null;
+  btn._confirmOrigAria = btn.hasAttribute('aria-label') ? btn.getAttribute('aria-label') : null;
+  btn.classList.add('is-confirming');
+  if (o.isText) {
+    btn.textContent = o.confirmText || 'Точно?';
+  } else {
+    btn.innerHTML = HR_CONFIRM_CHECK_SVG;
+  }
+  const cTitle = o.confirmTitle || 'Нажмите ещё раз для подтверждения';
+  btn.setAttribute('title', cTitle);
+  btn.setAttribute('aria-label', cTitle);
+  armedConfirmBtn = btn;
+  btn._confirmTimer = setTimeout(() => disarmConfirmBtn(btn), o.timeoutMs || 3000);
+  return false;
+}
+
+document.addEventListener('click', (e) => {
+  if (armedConfirmBtn && (!e.target || !armedConfirmBtn.contains(e.target))) {
+    disarmConfirmBtn(armedConfirmBtn);
+  }
+}, true);
+
+let activeDockBackupKey = null;
+
+function showDbSyncStatus(msg, tone, silentSound) {
+  const syncStatusEl = document.getElementById('db-sync-status');
+  if (!syncStatusEl) return;
+  const toneMap = {
+    ok: 'tone-ok',
+    err: 'tone-err',
+    warn: 'tone-warn',
+    info: 'tone-info'
+  };
+  applyNoticeBanner(syncStatusEl, msg || '', msg ? (toneMap[tone] || 'tone-info') : '');
+  if (msg && !silentSound && typeof playNotificationSound === 'function') {
+    if (tone === 'ok') playNotificationSound('ui-ok');
+    else if (tone === 'err') playNotificationSound('ui-warn');
+  }
+  if (tone === 'err' && msg) {
+    try { chrome.runtime.sendMessage({ action: 'appendErrorLog', level: 'ОШИБКА', message: 'Облако: ' + msg }, () => void chrome.runtime.lastError); } catch (_) {}
+  }
+}
+
+function hideDockBackupMenus() {
+  const choiceEl = document.getElementById('dock-choice-menu');
+  if (choiceEl) {
+    choiceEl.hidden = true;
+    choiceEl.innerHTML = '';
+  }
+  const pickerEl = document.getElementById('db-backup-picker');
+  if (pickerEl) {
+    pickerEl.hidden = true;
+    pickerEl.innerHTML = '';
+  }
+}
+
+function closeDockBackupRow() {
+  const br = document.getElementById('dock-backup-row');
+  if (br) br.classList.remove('open');
+  const pb = document.getElementById('export-rules-btn');
+  const lb = document.getElementById('import-rules-btn');
+  if (pb) pb.classList.remove('backup-on');
+  if (lb) lb.classList.remove('backup-on');
+  hideDockBackupMenus();
+  activeDockBackupKey = null;
+}
+window.__closeDockBackupRow = closeDockBackupRow;
+
+function openDockBackupRow(source, title, key) {
+  const br = document.getElementById('dock-backup-row');
+  if (!br) return;
+  closeAllLandingPopovers('backup');
+  const titleEl = document.getElementById('dock-backup-title');
+  if (titleEl && title) titleEl.textContent = title;
+  br.classList.add('open');
+  const pb = document.getElementById('export-rules-btn');
+  const lb = document.getElementById('import-rules-btn');
+  if (pb) pb.classList.toggle('backup-on', source === 'push');
+  if (lb) lb.classList.toggle('backup-on', source === 'pull');
+  activeDockBackupKey = key || null;
+}
+
+function openDockChoiceMenu(cfg) {
+  const br = document.getElementById('dock-backup-row');
+  const choiceEl = document.getElementById('dock-choice-menu');
+  if (!br || !choiceEl) return;
+  const o = cfg || {};
+  if (o.toggle && o.key && br.classList.contains('open') && activeDockBackupKey === o.key) {
+    closeDockBackupRow();
+    return;
+  }
+  openDockBackupRow(o.source || '', o.title || 'ВЫБЕРИТЕ ДЕЙСТВИЕ', o.key || null);
+  hideDockBackupMenus();
+  showDbSyncStatus('', '');
+  choiceEl.innerHTML = '';
+  if (o.subtitle) {
+    const sub = document.createElement('div');
+    sub.className = 'dock-choice-sub';
+    sub.textContent = o.subtitle;
+    choiceEl.appendChild(sub);
+  }
+  (o.items || []).forEach((it) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dock-choice-item' + (it.tone === 'danger' ? ' is-danger' : (it.tone === 'warn' ? ' is-warn' : ''));
+    const lbl = document.createElement('span');
+    lbl.className = 'dock-choice-item-label';
+    lbl.textContent = it.label;
+    btn.appendChild(lbl);
+    if (it.desc) {
+      const d = document.createElement('span');
+      d.className = 'dock-choice-item-desc';
+      d.textContent = it.desc;
+      btn.appendChild(d);
+    }
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      choiceEl.hidden = true;
+      choiceEl.innerHTML = '';
+      if (typeof it.onSelect === 'function') it.onSelect();
+    });
+    choiceEl.appendChild(btn);
+  });
+  choiceEl.hidden = false;
 }
 
 
@@ -2310,7 +2492,9 @@ function renderHeaderLivePill() {
     : ` · Спарсено: ${expCnt} · Уже в базе: ${skipCnt} · В отправку: ${parseQueueTip}`;
   const liveToggleBtn = document.getElementById('header-live-toggle-btn');
   if (liveToggleBtn) {
-    liveToggleBtn.textContent = st.paused ? '▶' : '❚❚';
+    liveToggleBtn.innerHTML = st.paused
+      ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4.5 19.5 12 7 19.5 7 4.5"></polygon></svg>'
+      : '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>';
     liveToggleBtn.title = st.paused ? 'Продолжить' : 'Поставить на паузу';
   }
   pill.title = `${modeLabel}${st.paused ? ' (на паузе)' : ''}${countTip} · Прошло: ${elapsedStr}${etaStr ? ' · Ещё: ' + etaStr : ''} · Нажмите, чтобы открыть Управление`;
@@ -2462,7 +2646,32 @@ function playNotificationSound(tone) {
         osc.stop(now + startOff + dur + 0.03);
       };
       const t = String(tone || '');
-      if (t === 'err') {
+      if (t === 'captcha') {
+        // Отдельный узнаваемый сигнал для капчи: 3 чётких коротких импульса
+        playTone(880, 0.00, 0.09, 'sine', 0.22);
+        playTone(880, 0.13, 0.09, 'sine', 0.22);
+        playTone(1046.5, 0.26, 0.14, 'sine', 0.24);
+      } else if (t === 'ui-ok') {
+        // Тихий мягкий микро-отклик (бэкап, проверка подключений, тест сервисов)
+        playTone(587.33, 0.00, 0.07, 'sine', 0.09);
+        playTone(880.00, 0.06, 0.11, 'sine', 0.10);
+      } else if (t === 'ui-warn') {
+        // Тихий предупредительный микро-отклик (проблемы в проверке, ошибка бэкапа/теста)
+        playTone(523.25, 0.00, 0.08, 'triangle', 0.10);
+        playTone(415.30, 0.07, 0.12, 'triangle', 0.10);
+      } else if (t === 'ui-start') {
+        // Едва заметный восходящий клик при запуске/продолжении прогона
+        playTone(440.00, 0.00, 0.06, 'sine', 0.09);
+        playTone(659.25, 0.05, 0.09, 'sine', 0.10);
+      } else if (t === 'ui-pause') {
+        // Едва заметный нисходящий клик при паузе прогона
+        playTone(587.33, 0.00, 0.06, 'sine', 0.09);
+        playTone(392.00, 0.05, 0.10, 'sine', 0.09);
+      } else if (t === 'ui-reset') {
+        // Короткий мягкий звук сброса / удаления в Корзину
+        playTone(392.00, 0.00, 0.07, 'triangle', 0.09);
+        playTone(293.66, 0.06, 0.10, 'triangle', 0.09);
+      } else if (t === 'err') {
         playTone(220, 0, 0.16, 'triangle', 0.22);
         playTone(174.6, 0.18, 0.24, 'triangle', 0.22);
       } else if (t === 'warn') {
@@ -2597,10 +2806,17 @@ document.addEventListener('DOMContentLoaded', () => {
 function syncRunLockUI(locked) {
   const isLocked = !!locked;
   document.documentElement.classList.toggle('run-locked', isLocked);
-  ['add-rule', 'add-group', 'export-rules-btn', 'import-rules-btn', 'save-table-btn', 'db-sync-push-btn', 'db-sync-pull-btn'].forEach((id) => {
+  ['add-group', 'empty-add-rule-btn', 'export-rules-btn', 'import-rules-btn', 'save-table-btn', 'db-sync-push-btn', 'db-sync-pull-btn', 'dock-archive-btn', 'dock-trash-btn', 'dock-source-toggle-btn'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = isLocked;
   });
+  document.querySelectorAll('#rules-container .hr-more-btn, #rules-container .archive-rule-btn, #rules-container .delete-rule-btn, #rules-container .duplicate-rule-btn, #rules-container .save-rule-btn, #rules-container .group-add-rule-btn, #rules-container .group-dist-btn, #rules-container .group-archive-btn, #rules-container .group-delete-btn, #rules-container .group-save-btn, #rules-container .group-title-btn, #rules-container .group-master-toggle, #rules-container .rule-active').forEach((btn) => {
+    btn.disabled = isLocked;
+  });
+  if (isLocked) {
+    if (typeof window.__closeHrDrawer === 'function') window.__closeHrDrawer();
+    closeAllMoreTrays(null);
+  }
 }
 
 function syncPipelineButtons(state) {
@@ -2726,8 +2942,8 @@ function initLandingUI() {
   const hubModeAutoBtn = document.getElementById('hub-mode-auto');
 
   if (hubTimeSortBtn) {
-    const CLOCK_ASC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5h4"></path><path d="M11 9h7"></path><path d="M11 13h10"></path><path d="M6 20V4"></path><polyline points="3 7 6 4 9 7"></polyline></svg>';
-    const CLOCK_DESC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5h10"></path><path d="M11 9h7"></path><path d="M11 13h4"></path><path d="M6 4v16"></path><polyline points="3 17 6 20 9 17"></polyline></svg>';
+    const CLOCK_ASC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8 3-3 3 3"></path><path d="M6 5v14"></path><path d="M12 6h4"></path><path d="M12 12h7"></path><path d="M12 18h10"></path></svg>';
+    const CLOCK_DESC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 3 3 3-3"></path><path d="M6 5v14"></path><path d="M12 6h10"></path><path d="M12 12h7"></path><path d="M12 18h4"></path></svg>';
     let curOrder = 'asc';
     const paintTimeSortBtn = () => {
       const isDesc = curOrder === 'desc';
@@ -2753,8 +2969,6 @@ function initLandingUI() {
   const windowsInput = document.getElementById('hub-windows');
   const hubStartBtn = document.getElementById('hub-start');
   const hubResetBtn = document.getElementById('hub-reset');
-  const hubReportBtn = document.getElementById('hub-report-btn');
-  const hubReportPanel = document.getElementById('hub-report-panel');
   const parseNoteEl = document.getElementById('landing-parse-note');
   const autoNote = document.getElementById('landing-auto-note');
 
@@ -2877,49 +3091,54 @@ function initLandingUI() {
         return;
       }
       lastHubMidClick = 0;
-      if (!confirm('Обнулить все счётчики (Отправлено, Спарсено, База данных и сводку)?')) return;
-      ensureCountOffsetsFresh();
-      sendCounts = {};
-      parseCounts = {};
-      sendOffsets = {};
-      parseOffsets = {};
-      landingPrelim = {};
-      setTableSendCount(0);
-      chrome.storage.local.set({
-        landingSendCounts: {},
-        landingParseCounts: {},
-        landingSendOffsets: {},
-        landingParseOffsets: {},
-        landingCountOffsetsDate: countOffsetsDate,
-        dailyRuleStats: {},
-        landingPrelim: {},
-        tableSendCount: 0
-      }, () => {
-        const syncDate = formatRuDateFromObj(hubPickedDay || new Date());
-        chrome.runtime.sendMessage({ action: 'syncDailyCountsFromSheet', date: syncDate, force: true }, (sr) => {
-          void chrome.runtime.lastError;
-          if (sr && sr.ok) {
-            if (sr.sendCounts) sendCounts = sr.sendCounts;
-            if (sr.parseCounts) parseCounts = sr.parseCounts;
-            if (sr.rawSendCounts) sheetRawSendCounts = sr.rawSendCounts;
-            if (sr.rawParseCounts) sheetRawParseCounts = sr.rawParseCounts;
+      openDockChoiceMenu({
+        key: 'reset-all-counters',
+        source: '',
+        title: 'СБРОС СЧЁТЧИКОВ',
+        subtitle: 'Обнулить Отправлено, Спарсено, Базу данных и сводку?',
+        items: [
+          {
+            label: 'Обнулить все счётчики',
+            desc: 'Текущие дневные счётчики будут сброшены.',
+            tone: 'danger',
+            onSelect: () => {
+              ensureCountOffsetsFresh();
+              sendCounts = {};
+              parseCounts = {};
+              sendOffsets = {};
+              parseOffsets = {};
+              landingPrelim = {};
+              setTableSendCount(0);
+              chrome.storage.local.set({
+                landingSendCounts: {},
+                landingParseCounts: {},
+                landingSendOffsets: {},
+                landingParseOffsets: {},
+                landingCountOffsetsDate: countOffsetsDate,
+                dailyRuleStats: {},
+                landingPrelim: {},
+                tableSendCount: 0
+              }, () => {
+                const syncDate = formatRuDateFromObj(hubPickedDay || new Date());
+                chrome.runtime.sendMessage({ action: 'syncDailyCountsFromSheet', date: syncDate, force: true }, (sr) => {
+                  void chrome.runtime.lastError;
+                  if (sr && sr.ok) {
+                    if (sr.sendCounts) sendCounts = sr.sendCounts;
+                    if (sr.parseCounts) parseCounts = sr.parseCounts;
+                    if (sr.rawSendCounts) sheetRawSendCounts = sr.rawSendCounts;
+                    if (sr.rawParseCounts) sheetRawParseCounts = sr.rawParseCounts;
+                  }
+                  document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
+                  const reportPanel = document.getElementById('notif-report-panel');
+                  if (reportPanel && typeof renderRunReportInto === 'function') renderRunReportInto(reportPanel);
+                  playNotificationSound('ui-reset');
+                  showDbSyncStatus('Все счётчики обнулены', 'ok', true);
+                });
+              });
+            }
           }
-          document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
-          const reportPanel = document.getElementById('notif-report-panel');
-          if (reportPanel && typeof renderRunReportInto === 'function') renderRunReportInto(reportPanel);
-        });
+        ]
       });
-    });
-  }
-
-  if (hubReportBtn && hubReportPanel) {
-    hubReportBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !hubReportPanel.classList.contains('open');
-      hubReportPanel.classList.toggle('open', willOpen);
-      hubReportBtn.classList.toggle('is-open', willOpen);
-      if (hubCal) hubCal.style.display = willOpen ? 'none' : '';
-      if (willOpen) renderRunReportInto(hubReportPanel, getHubReportFilter());
     });
   }
 
@@ -3036,6 +3255,7 @@ function initLandingUI() {
   if (hubResetBtn) {
     hubResetBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (isParsePausedState || isAutoDispatchPaused) playNotificationSound('ui-reset');
       if (isParsePausedState) {
         chrome.runtime.sendMessage({ action: 'resetCrmParsing' }, (res) => {
           void chrome.runtime.lastError;
@@ -3055,6 +3275,7 @@ function initLandingUI() {
     hubStartBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (isParsingActive) {
+        playNotificationSound('ui-pause');
         chrome.runtime.sendMessage({ action: 'pauseCrmParsing' }, (res) => {
           void chrome.runtime.lastError;
           if (res) syncPipelineButtons(res);
@@ -3062,6 +3283,7 @@ function initLandingUI() {
         return;
       }
       if (isAutoDispatchActive) {
+        playNotificationSound('ui-pause');
         chrome.runtime.sendMessage({ action: 'pauseSheetDispatch' }, (res) => {
           void chrome.runtime.lastError;
           if (res) syncPipelineButtons(res);
@@ -3075,6 +3297,7 @@ function initLandingUI() {
       chrome.storage.local.set({ landingConcurrency: c, landingWindows: w });
 
       if (isParsePausedState) {
+        playNotificationSound('ui-start');
         setHubRowOpen(false);
         chrome.runtime.sendMessage({ action: 'resumeCrmParsing' }, (res) => {
           void chrome.runtime.lastError;
@@ -3083,6 +3306,7 @@ function initLandingUI() {
         return;
       }
       if (isPauseAutoActive()) {
+        playNotificationSound('ui-start');
         setHubRowOpen(false);
         chrome.runtime.sendMessage({
           action: 'resumeSheetDispatch',
@@ -3102,6 +3326,7 @@ function initLandingUI() {
       const tTo = normalizeClockTime(hubToInput && hubToInput.value);
 
       if (hubModeParse) {
+        playNotificationSound('ui-start');
         const pickedDateStr = formatRuDateFromObj(dayObj);
         persistParseWindow(dayObj, tFrom, tTo);
         chrome.runtime.sendMessage({
@@ -3124,6 +3349,7 @@ function initLandingUI() {
         persistAutoWindow(dayObj, tFrom, tTo);
         setHubRowOpen(false);
         const proceedStartDispatch = () => {
+          playNotificationSound('ui-start');
           if (autoNote) {
             applyNoticeBanner(autoNote, `Загрузка очереди за ${dateStr}...`, 'tone-info');
             autoNote.classList.add('open');
@@ -3143,9 +3369,36 @@ function initLandingUI() {
         chrome.storage.local.get(['persistedFailedStatuses'], (fRes) => {
           const pendingErrs = Array.isArray(fRes && fRes.persistedFailedStatuses) ? fRes.persistedFailedStatuses.length : 0;
           if (pendingErrs > 0) {
-            if (!confirm(`В Базе данных ещё не записано ${pendingErrs} статусов! Если запустить сейчас, эти кандидаты могут отправиться повторно.\n\nНажмите «ОК», чтобы сначала дослать их и запустить, или «Отмена» для остановки.`)) {
-              return;
-            }
+            openDockChoiceMenu({
+              key: 'pending-statuses-warn',
+              source: '',
+              title: 'НЕОТПРАВЛЕННЫЕ СТАТУСЫ',
+              subtitle: `В Базе данных ещё не записано ${pendingErrs} статусов. Если запустить сейчас, эти кандидаты могут отправиться повторно.`,
+              items: [
+                {
+                  label: 'Дослать статусы и запустить',
+                  desc: 'Сначала доотправить накопленные статусы, затем начать автоотправку.',
+                  tone: 'warn',
+                  onSelect: () => {
+                    closeDockBackupRow();
+                    if (autoNote) {
+                      applyNoticeBanner(autoNote, 'Доотправка неотправленных статусов в Базу данных...', 'tone-info');
+                      autoNote.classList.add('open');
+                    }
+                    chrome.runtime.sendMessage({ action: 'retryFailedStatuses' }, (r) => {
+                      if (!chrome.runtime.lastError && r && r.success) {
+                        proceedStartDispatch();
+                      } else if (autoNote) {
+                        const rem = (r && typeof r.remaining === 'number') ? r.remaining : pendingErrs;
+                        applyNoticeBanner(autoNote, `Не удалось дослать статусы (${rem}) — База данных недоступна. Повторите попытку позже.`, 'tone-err');
+                        autoNote.classList.add('open');
+                      }
+                    });
+                  }
+                }
+              ]
+            });
+            return;
           }
           proceedStartDispatch();
         });
@@ -3188,13 +3441,8 @@ function initDadataUI() {
       dadataKey: keyInput.value.trim(),
       dadataSecret: secretInput.value.trim()
     }, () => {
-      saveBtn.style.color = '#4CAF50';
-      saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-      updateStats(true); 
-      setTimeout(() => {
-        saveBtn.style.color = ''; 
-        saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>`;
-      }, 1500);
+      flashSavedOk(saveBtn);
+      updateStats(true);
     });
   });
 }
@@ -3339,6 +3587,7 @@ function initTableUI() {
   chrome.storage.local.get(['backupDirty'], (bSt) => paintBackupDirtyDots(!!(bSt && bSt.backupDirty)));
   const saveBtn = document.getElementById('save-table-btn');
   const sheetUrlInput = document.getElementById('table-sheet-url');
+  const tableStatusEl = document.getElementById('table-status-line');
   const openSheetBtn = document.getElementById('open-sheet-btn');
   const syncPushBtn = document.getElementById('db-sync-push-btn');
   const syncPullBtn = document.getElementById('db-sync-pull-btn');
@@ -3347,6 +3596,50 @@ function initTableUI() {
   const scriptToggleBtn = document.getElementById('db-script-toggle-btn');
   const scriptStateEl = document.getElementById('db-script-state');
   const postUrlEl = document.getElementById('table-post-url');
+
+  if (tableStatusEl) {
+    tableStatusEl.addEventListener('dblclick', () => applyNoticeBanner(tableStatusEl, ''));
+  }
+
+  function paintGasVersionHint(gasSt) {
+    if (!tableStatusEl || !postUrlEl) return;
+    const curUrl = postUrlEl.value.trim();
+    const isGasHintShown = tableStatusEl.dataset.gasHint === '1';
+    if (gasSt && gasSt.outdated && curUrl && gasSt.url === curUrl) {
+      if (!tableStatusEl.textContent.trim() || isGasHintShown) {
+        tableStatusEl.dataset.gasHint = '1';
+        const verPart = gasSt.version ? `v${gasSt.version} → v${gasSt.expected || '8.0.2'}` : `v${gasSt.expected || '8.0.2'}`;
+        applyNoticeBanner(tableStatusEl, `Доступна новая версия Google Apps Script (${verPart}) — обновите развёртывание в таблице`, 'tone-warn');
+      }
+    } else if (isGasHintShown) {
+      delete tableStatusEl.dataset.gasHint;
+      applyNoticeBanner(tableStatusEl, '');
+    }
+  }
+
+  window.__syncGasVersionHintUI = function(allowRemoteCheck) {
+    const curUrl = postUrlEl ? postUrlEl.value.trim() : '';
+    if (!curUrl || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(curUrl)) {
+      paintGasVersionHint(null);
+      return;
+    }
+    chrome.storage.local.get(['gasScriptVersionStatus'], (st) => {
+      const gasSt = st && st.gasScriptVersionStatus;
+      paintGasVersionHint(gasSt);
+      const stale = !gasSt || gasSt.url !== curUrl || (Date.now() - (Number(gasSt.checkedAt) || 0)) > 6 * 60 * 60 * 1000;
+      if (allowRemoteCheck && stale) {
+        chrome.runtime.sendMessage({ action: 'checkGasScriptVersion', scriptUrl: curUrl }, (resp) => {
+          void chrome.runtime.lastError;
+          if (resp && resp.ok && resp.status) paintGasVersionHint(resp.status);
+        });
+      }
+    });
+  };
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.gasScriptVersionStatus) {
+      paintGasVersionHint(changes.gasScriptVersionStatus.newValue);
+    }
+  });
 
   window.syncDbScriptStateUI = function() {
     const hasPost = !!(postUrlEl && postUrlEl.value.trim());
@@ -3392,6 +3685,8 @@ function initTableUI() {
   if (sheetUrlInput) {
     let discoverTimer = null;
     sheetUrlInput.addEventListener('input', () => {
+      sheetUrlInput.classList.remove('needs-fill');
+      if (tableStatusEl && tableStatusEl.textContent) applyNoticeBanner(tableStatusEl, '');
       clearTimeout(discoverTimer);
       const val = sheetUrlInput.value.trim();
       if (val.includes('docs.google.com/spreadsheets') && (!postUrlEl || !postUrlEl.value.trim())) {
@@ -3401,47 +3696,33 @@ function initTableUI() {
   }
   if (syncStatusEl) {
     syncStatusEl.addEventListener('dblclick', () => {
-      syncStatusEl.textContent = '';
-      syncStatusEl.className = 'service-status-line';
+      const choiceEl = document.getElementById('dock-choice-menu');
+      const pickerEl = document.getElementById('db-backup-picker');
+      const choiceHidden = !choiceEl || choiceEl.hidden;
+      const pickerHidden = !pickerEl || pickerEl.hidden;
+      showDbSyncStatus('', '');
+      if (choiceHidden && pickerHidden) {
+        closeDockBackupRow();
+      }
     });
-  }
-  function showDbSyncStatus(msg, tone) {
-    if (!syncStatusEl) return;
-    syncStatusEl.textContent = msg || '';
-    const toneCls = tone === 'ok' ? ' tone-ok' : (tone === 'err' ? ' tone-err' : (tone === 'warn' ? ' tone-warn' : ''));
-    syncStatusEl.className = 'service-status-line' + toneCls;
-    if (tone === 'err' && msg) {
-      try { chrome.runtime.sendMessage({ action: 'appendErrorLog', level: 'ОШИБКА', message: 'Облако: ' + msg }, () => void chrome.runtime.lastError); } catch (_) {}
-    }
   }
   const dockBackupRow = document.getElementById('dock-backup-row');
   const backupPickerEl = document.getElementById('db-backup-picker');
   const dockPushBtn = document.getElementById('export-rules-btn');
   const dockPullBtn = document.getElementById('import-rules-btn');
-
-  function openDockBackupRow() {
-    if (!dockBackupRow) return;
-    closeAllLandingPopovers('backup');
-    dockBackupRow.classList.add('open');
-  }
-  function hideBackupPicker() {
-    if (backupPickerEl) {
-      backupPickerEl.hidden = true;
-      backupPickerEl.innerHTML = '';
-    }
-  }
   document.addEventListener('click', (e) => {
     if (!dockBackupRow || !dockBackupRow.classList.contains('open')) return;
     if (!e.target.isConnected) return;
     if (e.target.closest('#dock-backup-row') || e.target.closest('#export-rules-btn') || e.target.closest('#import-rules-btn')) return;
-    dockBackupRow.classList.remove('open');
+    closeDockBackupRow();
   });
 
   function formatBackupTimestamp(rawVal) {
     const s = String(rawVal || '').trim();
     if (!s) return '';
     if (/^\d{2}\.\d{2}\.\d{4}/.test(s)) return s;
-    const d = new Date(s);
+    const cleaned = s.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    const d = new Date(cleaned);
     if (!isNaN(d.getTime())) {
       const pad = n => String(n).padStart(2, '0');
       return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -3460,26 +3741,28 @@ function initTableUI() {
     const cnt = incomingRules.length;
     const formattedTs = formatBackupTimestamp(resp.updatedAt);
     const when = formattedTs ? ` от ${formattedTs}` : '';
-    showHrChoiceMenu(
-      `Загрузка из облака${when}`,
-      `Найдено фильтров: ${cnt}. Выберите, как применить:`,
-      [
+    openDockChoiceMenu({
+      key: 'cloud-pull-apply',
+      source: 'pull',
+      title: 'ЗАГРУЗКА ИЗ ОБЛАКА',
+      subtitle: `Найдено фильтров: ${cnt}${when}`,
+      items: [
         {
           label: 'Заменить фильтры',
-          desc: 'Старые фильтры заменятся. Ключи и счётчики останутся.',
+          desc: 'Старые фильтры заменятся (ключи останутся)',
           onSelect: () => {
             chrome.storage.local.set({ highlightRules: incomingRules, landingGroups: incomingGroups }, () => {
               setBackupDirty(false);
               document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
               restoreOptions();
-              hideBackupPicker();
+              hideDockBackupMenus();
               showDbSyncStatus(`Фильтры заменены (${cnt})${when}`, 'ok');
             });
           }
         },
         {
-          label: 'Добавить фильтры',
-          desc: 'Старые останутся, совпадающие обновятся, новые добавятся.',
+          label: 'Добавить к текущим',
+          desc: 'Совпадения обновятся, новые добавятся',
           onSelect: () => {
             chrome.storage.local.get(['highlightRules', 'landingGroups'], (cur) => {
               const merged = mergeFiltersWithExisting(cur.highlightRules, cur.landingGroups, incomingRules, incomingGroups);
@@ -3487,7 +3770,7 @@ function initTableUI() {
                 setBackupDirty(false);
                 document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
                 restoreOptions();
-                hideBackupPicker();
+                hideDockBackupMenus();
                 showDbSyncStatus(`Добавлено: ${merged.added}, обновлено: ${merged.updated}`, 'ok');
               });
             });
@@ -3495,7 +3778,7 @@ function initTableUI() {
         },
         {
           label: 'Фильтры и настройки',
-          desc: 'Восстановить фильтры, архив, счётчики и режимы AI / DaData.',
+          desc: 'Фильтры, архив, счётчики и режимы AI / DaData',
           onSelect: () => {
             const toSet = {};
             ['highlightRules', 'landingGroups', 'archivedRules', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'].forEach((k) => {
@@ -3508,19 +3791,20 @@ function initTableUI() {
               setBackupDirty(false);
               document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
               restoreOptions();
+              applyAiAndDadataToUI(toSet);
               if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
-              hideBackupPicker();
+              hideDockBackupMenus();
               showDbSyncStatus(`Загружено из Базы (${cnt} фильтров)${when}`, 'ok');
             });
           }
         }
-      ],
-      () => showDbSyncStatus('Загрузка отменена', '')
-    );
+      ]
+    });
   }
   function loadBackupSlot(slot) {
     if (dockPullBtn) dockPullBtn.classList.add('is-busy');
-    openDockBackupRow();
+    openDockBackupRow('pull', 'ЗАГРУЗКА ИЗ ОБЛАКА', 'cloud-pull');
+    hideDockBackupMenus();
     showDbSyncStatus('Загрузка резервной копии из Базы данных…', '');
     chrome.runtime.sendMessage({ action: 'syncBackupFromSheet', slot: slot }, (resp) => {
       if (dockPullBtn) dockPullBtn.classList.remove('is-busy');
@@ -3533,44 +3817,35 @@ function initTableUI() {
   }
 
   window.__pushCloudBackup = function() {
-    hideBackupPicker();
+    if (dockPushBtn && dockPushBtn.classList.contains('is-busy')) return;
+    if (dockBackupRow && dockBackupRow.classList.contains('open') && activeDockBackupKey === 'cloud-push') {
+      closeDockBackupRow();
+      return;
+    }
+    hideDockBackupMenus();
     const keys = ['highlightRules', 'landingGroups', 'archivedRules', 'landingSendCounts', 'landingParseCounts', 'landingParseCountsDate', 'geminiEnabled', 'geminiApiBase', 'geminiModel', 'dadataEnabled', 'dadataMode'];
+    if (dockPushBtn) dockPushBtn.classList.add('is-busy');
+    openDockBackupRow('push', 'СОХРАНЕНИЕ В ОБЛАКО', 'cloud-push');
+    showDbSyncStatus('Сохранение резервной копии в Базу данных…', '');
     chrome.storage.local.get(keys, (data) => {
-      const cntCheck = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
-      const archCnt = Array.isArray(data.archivedRules) ? data.archivedRules.length : 0;
-      const archPart = archCnt > 0 ? `, в архиве: ${archCnt}` : '';
-      showHrChoiceMenu(
-        'Сохранить в Базу данных?',
-        `Фильтров: ${cntCheck}${archPart}. В истории хранятся до 10 последних сохранений.`,
-        [
-          {
-            label: 'Сохранить в облако',
-            desc: 'Записать текущие фильтры, архив и настройки в Google-таблицу.',
-            onSelect: () => {
-              if (dockPushBtn) dockPushBtn.classList.add('is-busy');
-              openDockBackupRow();
-              showDbSyncStatus('Сохранение резервной копии в Базу данных…', '');
-              const now = new Date();
-              const p = n => String(n).padStart(2, '0');
-              const ts = `${p(now.getDate())}.${p(now.getMonth() + 1)}.${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
-              chrome.runtime.sendMessage({ action: 'syncBackupToSheet', backup: data, updatedAt: ts }, (resp) => {
-                if (dockPushBtn) dockPushBtn.classList.remove('is-busy');
-                if (chrome.runtime.lastError || !resp || !resp.success) {
-                  showDbSyncStatus('Ошибка бэкапа: ' + ((resp && resp.error) || 'обновите скрипт Базы данных'), 'err');
-                  return;
-                }
-                setBackupDirty(false);
-                const cnt = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
-                if (resp.unchanged) {
-                  showDbSyncStatus(`Изменений нет — актуальная копия от ${resp.updatedAt || ts}`, 'ok');
-                } else {
-                  showDbSyncStatus(`Сохранено в Базу (${cnt} фильтров) · ${resp.updatedAt || ts}`, 'ok');
-                }
-              });
-            }
-          }
-        ]
-      );
+      const now = new Date();
+      const p = n => String(n).padStart(2, '0');
+      const ts = `${p(now.getDate())}.${p(now.getMonth() + 1)}.${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
+      chrome.runtime.sendMessage({ action: 'syncBackupToSheet', backup: data, updatedAt: ts }, (resp) => {
+        if (dockPushBtn) dockPushBtn.classList.remove('is-busy');
+        if (chrome.runtime.lastError || !resp || !resp.success) {
+          showDbSyncStatus('Ошибка бэкапа: ' + ((resp && resp.error) || 'обновите скрипт Базы данных'), 'err');
+          return;
+        }
+        setBackupDirty(false);
+        const cnt = Array.isArray(data.highlightRules) ? data.highlightRules.length : 0;
+        const formattedUpdatedAt = formatBackupTimestamp(resp.updatedAt) || ts;
+        if (resp.unchanged) {
+          showDbSyncStatus(`Изменений нет — актуальная копия от ${formattedUpdatedAt}`, 'ok');
+        } else {
+          showDbSyncStatus(`Сохранено в Базу (${cnt} фильтров) · ${formattedUpdatedAt}`, 'ok');
+        }
+      });
     });
   };
 
@@ -3584,12 +3859,13 @@ function initTableUI() {
   }
 
   window.__pullCloudBackup = function() {
-    if (dockBackupRow && dockBackupRow.classList.contains('open') && backupPickerEl && !backupPickerEl.hidden) {
-      dockBackupRow.classList.remove('open');
+    if (dockBackupRow && dockBackupRow.classList.contains('open') && (activeDockBackupKey === 'cloud-pull' || activeDockBackupKey === 'cloud-pull-apply')) {
+      closeDockBackupRow();
       return;
     }
     if (dockPullBtn) dockPullBtn.classList.add('is-busy');
-    openDockBackupRow();
+    openDockBackupRow('pull', 'ЗАГРУЗКА ИЗ ОБЛАКА', 'cloud-pull');
+    hideDockBackupMenus();
     showDbSyncStatus('Поиск сохранённых копий в Базе данных…', '');
     chrome.runtime.sendMessage({ action: 'listBackupsFromSheet' }, (listResp) => {
       if (chrome.runtime.lastError || !listResp || !listResp.success || !Array.isArray(listResp.backups)) {
@@ -3685,7 +3961,14 @@ function initTableUI() {
 
   openSheetBtn.addEventListener('click', () => {
     const url = sheetUrlInput ? sheetUrlInput.value.trim() : '';
-    if (!url) { alert('Ссылка на Базу данных не указана. Заполните поле "Ссылка на Базу данных" и сохраните настройки.'); return; }
+    if (!url) {
+      if (sheetUrlInput) {
+        sheetUrlInput.classList.add('needs-fill');
+        sheetUrlInput.focus();
+      }
+      applyNoticeBanner(tableStatusEl, 'Укажите ссылку на Базу данных и сохраните настройки', 'tone-warn');
+      return;
+    }
     window.open(url, '_blank');
   });
 
@@ -3715,12 +3998,8 @@ function initTableUI() {
       const prev = res.tableSettings || {};
       const cfg = Object.assign({}, prev, getCurrentTableConfig());
       chrome.storage.local.set({ tableSettings: cfg, localSheetBuffer: [] }, () => {
-        saveBtn.style.color = '#4CAF50';
-        saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-        setTimeout(() => {
-          saveBtn.style.color = '';
-          saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>`;
-        }, 1500);
+        flashSavedOk(saveBtn);
+        if (tableStatusEl && tableStatusEl.textContent) applyNoticeBanner(tableStatusEl, '');
       });
     });
   });
@@ -3770,18 +4049,16 @@ function initGeminiUI() {
   refreshBtn.addEventListener('click', () => {
     const apiKey = keyInput.value.trim();
     const apiBase = baseInput.value.trim();
-    if (!apiKey) { statusLine.style.color = '#F57C00'; statusLine.textContent = 'Сначала введите API-ключ'; return; }
+    if (!apiKey) { applyNoticeBanner(statusLine, 'Сначала введите API-ключ', 'tone-warn'); return; }
 
     refreshBtn.disabled = true; refreshBtn.classList.add('spinning');
     chrome.runtime.sendMessage({ action: 'fetchGeminiModels', apiKey, apiBase }, (response) => {
       refreshBtn.disabled = false; refreshBtn.classList.remove('spinning');
       if (response && response.success) {
         fillModelSelect(response.models, response.models[0] || '');
-        statusLine.style.color = '#4CAF50';
-        statusLine.textContent = `Загружено моделей: ${response.models.length}`;
+        applyNoticeBanner(statusLine, `Загружено моделей: ${response.models.length}`, 'tone-ok');
       } else {
-        statusLine.style.color = '#E53E3E';
-        statusLine.textContent = 'Ошибка: ' + ((response && response.error) || 'не удалось получить список');
+        applyNoticeBanner(statusLine, 'Ошибка: ' + ((response && response.error) || 'не удалось получить список'), 'tone-err');
       }
     });
   });
@@ -3790,31 +4067,33 @@ function initGeminiUI() {
     const apiKey = keyInput.value.trim();
     const apiBase = baseInput.value.trim();
     const model = modelSelect.value;
-    if (!apiKey) { statusLine.style.color = '#F57C00'; statusLine.textContent = 'Сначала введите API-ключ'; return; }
-    if (!model) { statusLine.style.color = '#F57C00'; statusLine.textContent = 'Сначала выберите модель'; return; }
+    if (!apiKey) { applyNoticeBanner(statusLine, 'Сначала введите API-ключ', 'tone-warn'); return; }
+    if (!model) { applyNoticeBanner(statusLine, 'Сначала выберите модель', 'tone-warn'); return; }
 
-    statusLine.style.color = '#718096';
-    statusLine.textContent = 'Проверка подключения...';
+    applyNoticeBanner(statusLine, 'Проверка подключения...', 'tone-info');
 
     chrome.runtime.sendMessage({ action: 'testGeminiConnection', apiKey, apiBase, model }, (response) => {
       if (response && response.success) {
-        statusLine.style.color = '#4CAF50';
-        statusLine.textContent = `🟢 Подключение успешно! Модель: ${model}`;
+        playNotificationSound('ui-ok');
+        applyNoticeBanner(statusLine, `Подключение успешно! Модель: ${model}`, 'tone-ok');
       } else {
-        statusLine.style.color = '#E53E3E';
-        statusLine.textContent = '🔴 ' + ((response && response.error) || 'Ошибка подключения');
+        playNotificationSound('ui-warn');
+        applyNoticeBanner(statusLine, (response && response.error) || 'Ошибка подключения', 'tone-err');
       }
     });
   });
 
-  clearCacheBtn.addEventListener('click', () => {
-    if (!confirm('Очистить кэш распознанных имён нейросети?\nВсе кандидаты на открытых страницах CRM будут проверены заново.')) return;
-    chrome.storage.local.set({ geminiCacheBust: Date.now() }, () => {
-      clearCacheBtn.style.color = '#4CAF50';
-      const originalHTML = clearCacheBtn.innerHTML;
-      clearCacheBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-      setTimeout(() => { clearCacheBtn.style.color = ''; clearCacheBtn.innerHTML = originalHTML; }, 1500);
-    });
+  clearCacheBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    triggerTwoClickConfirm(clearCacheBtn, () => {
+      chrome.storage.local.set({ geminiCacheBust: Date.now() }, () => {
+        flashSavedOk(clearCacheBtn);
+        applyNoticeBanner(statusLine, 'Кэш распознанных имён очищен', 'tone-ok');
+        setTimeout(() => {
+          if (statusLine && statusLine.textContent === 'Кэш распознанных имён очищен') applyNoticeBanner(statusLine, '');
+        }, 2500);
+      });
+    }, { confirmTitle: 'Нажмите ещё раз, чтобы очистить кэш имён AI' });
   });
 
   saveBtn.addEventListener('click', () => {
@@ -3826,12 +4105,11 @@ function initGeminiUI() {
       geminiModel: modelSelect.value,
       geminiModelsList: modelsToSave
     }, () => {
-      saveBtn.style.color = '#4CAF50';
-      saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+      flashSavedOk(saveBtn);
+      applyNoticeBanner(statusLine, 'Настройки AI сохранены', 'tone-ok');
       setTimeout(() => {
-        saveBtn.style.color = '';
-        saveBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>`;
-      }, 1500);
+        if (statusLine && statusLine.textContent === 'Настройки AI сохранены') applyNoticeBanner(statusLine, '');
+      }, 2500);
     });
   });
 }
@@ -3923,7 +4201,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>
           </button>
           <button type="button" class="delete-rule-btn" title="Удалить фильтр">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
           </button>
         </div>
         <button type="button" class="hr-more-btn" title="Ещё действия (дублировать, в архив, удалить)" aria-label="Ещё действия">
@@ -3968,7 +4246,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
 
       <div class="rule-dest-pane pane-landing${targetType === 'landing' ? ' active' : ''}">
         <div class="rule-link-row">
-          <input type="text" class="rule-link full-input" placeholder="https://forms.yandex.ru/..." value="${landingLinkVal.replace(/"/g, '&quot;')}">
+          <input type="text" class="rule-link full-input" placeholder="https://forms.yandex.ru/...">
           <button type="button" class="rule-link-open-btn rule-focus-btn${focusWindow ? ' is-on' : ''}" title="${focusWindow ? 'Фокус окна при автоотправке: ВКЛ (выводит окно на передний план)' : 'Фокус окна при автоотправке: ВЫКЛ (работает в фоне)'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"></rect><line x1="8" y1="12" x2="21" y2="12"></line><path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"></path></svg>
           </button>
@@ -3980,7 +4258,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
 
       <div class="rule-dest-pane pane-sheet${targetType === 'sheet' ? ' active' : ''}">
         <div class="rule-link-row">
-          <input type="text" class="rule-partner-sheet full-input" placeholder="https://docs.google.com/spreadsheets/d/..." value="${partnerSheetUrl.replace(/"/g, '&quot;')}">
+          <input type="text" class="rule-partner-sheet full-input" placeholder="https://docs.google.com/spreadsheets/d/...">
           <button type="button" class="rule-link-open-btn open-partner-sheet-btn" title="Открыть таблицу партнёра в новой вкладке">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
           </button>
@@ -4012,17 +4290,22 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
       <div class="field-label">ИГНОРИРОВАТЬ ДРУГИЕ ФИЛЬТРЫ</div>
       <div class="rule-ignore-host"></div>
       <div class="field-label">ЦВЕТ ВЫДЕЛЕНИЯ</div>
-      <div class="color-grid" data-color="${color}"></div>
+      <div class="color-grid" data-color="${escLastHtml(color)}"></div>
       <div class="set-list"></div>
       <div class="rule-pause-note"></div>
     </div>
   `;
 
   div.dataset.ruleId = ruleId;
+  const initLinkInp = div.querySelector('.rule-link');
+  if (initLinkInp) initLinkInp.value = landingLinkVal;
+  const initPartnerInp = div.querySelector('.rule-partner-sheet');
+  if (initPartnerInp) initPartnerInp.value = partnerSheetUrl;
   const setHost = div.querySelector('.set-list');
   mountSets(setHost, setsFromRule({ roles, genders, cities, texts, sets: rule.sets }));
   const nameInput = div.querySelector('.rule-name');
   const colorGrid = div.querySelector('.color-grid');
+  if (colorGrid) colorGrid.dataset.color = color;
   const limitInput = div.querySelector('.rule-limit');
 
   const ignoreMs = createMultiSelect({
@@ -4191,8 +4474,6 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   });
 
   const saveRuleBtn = div.querySelector('.save-rule-btn');
-  const saveIconHTML = saveRuleBtn.innerHTML;
-  let saveRuleTimer = null;
   div.addEventListener('input', (e) => {
     if (e.target && e.target.closest('input, textarea, select')) div.classList.add('is-dirty');
   });
@@ -4208,16 +4489,11 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     }
   });
   saveRuleBtn.addEventListener('click', () => {
+    if (document.documentElement.classList.contains('run-locked')) return;
     div.classList.remove('is-dirty');
     saveOptions();
     refreshAllMultiSelects();
-    saveRuleBtn.style.color = '#4CAF50';
-    saveRuleBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-    clearTimeout(saveRuleTimer);
-    saveRuleTimer = setTimeout(() => {
-      saveRuleBtn.style.color = '';
-      saveRuleBtn.innerHTML = saveIconHTML;
-    }, 1500);
+    flashSavedOk(saveRuleBtn);
   });
   const destSwitch = div.querySelector('.rule-dest-switch');
   const paneLanding = div.querySelector('.pane-landing');
@@ -4359,6 +4635,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   }
 
   div.querySelector('.duplicate-rule-btn').addEventListener('click', () => {
+    if (document.documentElement.classList.contains('run-locked')) return;
     {
       const modeNow = (destSwitch && destSwitch.dataset.mode === 'sheet') ? 'sheet' : 'landing';
       const lVal = ruleLinkInput ? ruleLinkInput.value.trim() : '';
@@ -4403,6 +4680,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   if (ruleMoreBtn) {
     ruleMoreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
       const willOpen = !div.classList.contains('is-more-open');
       closeAllMoreTrays(div);
       div.classList.toggle('is-more-open', willOpen);
@@ -4412,20 +4690,29 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   const archBtn = div.querySelector('.archive-rule-btn');
   if (archBtn) {
     archBtn.addEventListener('click', () => {
+      if (document.documentElement.classList.contains('run-locked')) return;
       div.classList.remove('is-more-open');
       const id = div.dataset.ruleId;
-      const snapshot = serializeRuleElement(div);
+      const snapshot = serializeRuleForDrawer(div);
       if (!snapshot) return;
-      const now = new Date();
-      const pad = n => String(n).padStart(2, '0');
-      snapshot.archivedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const nowTs = Date.now();
+      snapshot.archivedAt = formatDrawerDateShort(nowTs);
+      snapshot.archivedAtTs = nowTs;
       div.remove();
       saveOptions();
       refreshAllMultiSelects();
       saveOptionsView();
-      chrome.storage.local.get(['archivedRules'], (res) => {
-        const prev = Array.isArray(res && res.archivedRules) ? res.archivedRules : [];
-        const nextArchive = [snapshot].concat(prev.filter(r => r && r.id !== id));
+      chrome.storage.local.get(['archivedRules', 'landingGroups'], (res) => {
+        const norm = normalizeAndCleanDrawerList(res && res.archivedRules, 'archive', res && res.landingGroups);
+        let nextArchive = [snapshot].concat(norm.items.filter(r => r && r.id !== id));
+        if (snapshot.groupId) {
+          nextArchive = syncSiblingGroupMetaInDrawerList(nextArchive, {
+            groupId: snapshot.groupId,
+            groupName: snapshot.groupName,
+            groupColor: snapshot.groupColor,
+            groupDistMode: snapshot.groupDistMode
+          });
+        }
         chrome.storage.local.set({ archivedRules: nextArchive }, () => {
           if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
         });
@@ -4434,6 +4721,8 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
   }
 
   div.querySelector('.delete-rule-btn').addEventListener('click', () => {
+    if (document.documentElement.classList.contains('run-locked')) return;
+    playNotificationSound('ui-reset');
     div.classList.remove('is-more-open');
     const id = div.dataset.ruleId;
     const ruleTitle = (div.querySelector('.rule-name') && div.querySelector('.rule-name').value.trim()) || 'Без названия';
@@ -4442,14 +4731,22 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
     const savedSend = id && sendCounts[id] != null ? sendCounts[id] : null;
     const savedParse = id && parseCounts[id] != null ? parseCounts[id] : null;
     const savedMode = id && landingLastMode[id] ? landingLastMode[id] : null;
-    const trashedSnapshot = serializeRuleElement(div);
+    const trashedSnapshot = serializeRuleForDrawer(div);
     if (trashedSnapshot) {
-      const now = new Date();
-      const pad = n => String(n).padStart(2, '0');
-      trashedSnapshot.deletedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-      chrome.storage.local.get(['trashedRules'], (res) => {
-        const prev = Array.isArray(res && res.trashedRules) ? res.trashedRules : [];
-        const nextTrash = [trashedSnapshot].concat(prev.filter(r => r && r.id !== id)).slice(0, 10);
+      const nowTs = Date.now();
+      trashedSnapshot.deletedAt = formatDrawerDateShort(nowTs);
+      trashedSnapshot.deletedAtTs = nowTs;
+      chrome.storage.local.get(['trashedRules', 'landingGroups'], (res) => {
+        const norm = normalizeAndCleanDrawerList(res && res.trashedRules, 'trash', res && res.landingGroups);
+        let nextTrash = [trashedSnapshot].concat(norm.items.filter(r => r && r.id !== id));
+        if (trashedSnapshot.groupId) {
+          nextTrash = syncSiblingGroupMetaInDrawerList(nextTrash, {
+            groupId: trashedSnapshot.groupId,
+            groupName: trashedSnapshot.groupName,
+            groupColor: trashedSnapshot.groupColor,
+            groupDistMode: trashedSnapshot.groupDistMode
+          });
+        }
         chrome.storage.local.set({ trashedRules: nextTrash }, () => {
           if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
         });
@@ -4490,7 +4787,7 @@ function addRuleDOM(rule = {}, insertAfterNode = null, isDuplicate = false) {
       refreshAllMultiSelects();
       saveOptionsView();
       layoutRulesMasonry();
-    });
+    }, id);
   });
   div._pausedCities = Array.isArray(rule && rule.pausedCities)
     ? rule.pausedCities.filter((pc) => pc && (pc.city || pc.norm)).map((pc) => Object.assign({}, pc))
@@ -4865,7 +5162,7 @@ function setParseCount(id, value, opts) {
   document.querySelectorAll('#rules-container .rule').forEach(paintRuleLimit);
 }
 
-const GROUP_CHEVRON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+const GROUP_CHEVRON = '<svg class="grp-ico-open" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path class="grp-folder-shape" d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><polyline class="grp-folder-arrow" points="9 13 12 16 15 13"></polyline></svg><svg class="grp-ico-closed" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path class="grp-folder-shape" d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><polyline class="grp-folder-arrow" points="10.5 11.5 13.5 14.5 10.5 17.5"></polyline></svg>';
 const GROUP_GRIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>';
 
 function sectionRules(cap) {
@@ -4997,7 +5294,6 @@ function setLandingSearchOpen(open) {
   if (!open && input) input.value = '';
   applyLandingFilter();
   if (open) {
-    setCandidateExportOpen(false);
     closeAllLandingPopovers('search');
   }
   if (open && input) {
@@ -5031,7 +5327,7 @@ function wireGroupDrag(cap) {
 }
 
 function syncAllGroupMasterToggles() {
-  document.querySelectorAll('#rules-container .group-caption:not(.is-sink)').forEach((cap) => {
+  document.querySelectorAll('#rules-container .group-caption').forEach((cap) => {
     const inp = cap.querySelector('.group-master-toggle');
     const sw = cap.querySelector('.group-master-switch');
     if (!inp) return;
@@ -5060,19 +5356,222 @@ function syncAllGroupMasterToggles() {
   });
 }
 
+const GROUP_COLOR_PALETTE = ['', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#ec4899', '#14b8a6', '#64748b'];
+const TRASH_TTL_MS = 10 * 24 * 60 * 60 * 1000;
+
+function formatDrawerDateShort(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function readGroupMetaFromCaption(cap) {
+  if (!cap || cap.classList.contains('is-sink')) return null;
+  const groupId = cap.dataset.groupId || '';
+  const nameInput = cap.querySelector('.group-name-input');
+  const titleSpan = cap.querySelector('.group-title');
+  const groupName = (nameInput && nameInput.value.trim()) || (titleSpan && titleSpan.textContent.trim()) || 'Группа';
+  const groupColor = cap.dataset.groupColor || '';
+  const groupDistMode = cap.dataset.distMode === 'balanced' ? 'balanced' : 'order';
+  return { groupId, groupName, groupColor, groupDistMode };
+}
+
+function serializeRuleForDrawer(ruleEl) {
+  const stored = serializeRuleElement(ruleEl);
+  if (!stored) return null;
+  let prev = ruleEl.previousElementSibling;
+  let cap = null;
+  while (prev) {
+    if (prev.classList.contains('group-caption')) {
+      cap = prev;
+      break;
+    }
+    prev = prev.previousElementSibling;
+  }
+  const meta = readGroupMetaFromCaption(cap);
+  if (meta && meta.groupId) {
+    stored.groupId = meta.groupId;
+    stored.groupName = meta.groupName;
+    stored.groupColor = meta.groupColor;
+    stored.groupDistMode = meta.groupDistMode;
+  } else {
+    delete stored.groupId;
+    delete stored.groupName;
+    delete stored.groupColor;
+    delete stored.groupDistMode;
+  }
+  return stored;
+}
+
+function syncSiblingGroupMetaInDrawerList(list, groupMeta) {
+  if (!Array.isArray(list) || !groupMeta) return Array.isArray(list) ? list : [];
+  const targetId = String(groupMeta.groupId || '').trim();
+  const targetNameLow = String(groupMeta.groupName || '').trim().toLowerCase();
+  return list.map((it) => {
+    if (!it || typeof it !== 'object') return it;
+    const sameId = targetId && it.groupId === targetId;
+    const sameName = !targetId && targetNameLow && String(it.groupName || '').trim().toLowerCase() === targetNameLow;
+    if (!sameId && !sameName) return it;
+    return Object.assign({}, it, {
+      groupId: targetId || it.groupId || '',
+      groupName: groupMeta.groupName || it.groupName || 'Группа',
+      groupColor: groupMeta.groupColor !== undefined ? groupMeta.groupColor : (it.groupColor || ''),
+      groupDistMode: groupMeta.groupDistMode === 'balanced' ? 'balanced' : 'order'
+    });
+  });
+}
+
+function normalizeAndCleanDrawerList(rawList, mode, knownGroups) {
+  const arr = Array.isArray(rawList) ? rawList : [];
+  const isTrash = mode === 'trash';
+  const now = Date.now();
+  let changed = false;
+
+  const groupLookup = new Map();
+  if (Array.isArray(knownGroups)) {
+    knownGroups.forEach((g) => {
+      if (!g || !g.id || g.id === SINK_GROUP_ID) return;
+      groupLookup.set(g.id, {
+        groupId: g.id,
+        groupName: (g.name || '').trim() || 'Группа',
+        groupColor: g.color || '',
+        groupDistMode: g.distributionMode === 'balanced' ? 'balanced' : 'order'
+      });
+    });
+  }
+  document.querySelectorAll('#rules-container .group-caption:not(.is-sink)').forEach((cap) => {
+    const m = readGroupMetaFromCaption(cap);
+    if (m && m.groupId) groupLookup.set(m.groupId, m);
+  });
+
+  const unpacked = [];
+  arr.forEach((item) => {
+    if (!item || typeof item !== 'object') {
+      changed = true;
+      return;
+    }
+    if (item.kind === 'group') {
+      changed = true;
+      const gRules = Array.isArray(item.rules) ? item.rules : [];
+      const gId = item.groupId || item.id || '';
+      const gName = String(item.name || '').trim() || 'Группа';
+      const gColor = item.color || '';
+      const gDist = item.distributionMode === 'balanced' ? 'balanced' : 'order';
+      gRules.forEach((r) => {
+        if (!r || typeof r !== 'object') return;
+        const copy = Object.assign({}, r);
+        delete copy.kind;
+        copy.groupId = gId;
+        copy.groupName = gName;
+        copy.groupColor = gColor;
+        copy.groupDistMode = gDist;
+        if (!copy.archivedAt && item.archivedAt) copy.archivedAt = item.archivedAt;
+        if (!copy.archivedAtTs && item.archivedAtTs) copy.archivedAtTs = Number(item.archivedAtTs);
+        if (!copy.deletedAt && item.deletedAt) copy.deletedAt = item.deletedAt;
+        if (!copy.deletedAtTs && item.deletedAtTs) copy.deletedAtTs = Number(item.deletedAtTs);
+        if (item.fromArchive) copy.fromArchive = true;
+        unpacked.push(copy);
+      });
+      return;
+    }
+    const copy = Object.assign({}, item);
+    if (copy.groupId === SINK_GROUP_ID) {
+      delete copy.groupId;
+      delete copy.groupName;
+      delete copy.groupColor;
+      delete copy.groupDistMode;
+      changed = true;
+    } else if (copy.groupId && !copy.groupName) {
+      const known = groupLookup.get(copy.groupId);
+      if (known) {
+        copy.groupName = known.groupName;
+        copy.groupColor = known.groupColor;
+        copy.groupDistMode = known.groupDistMode;
+        changed = true;
+      }
+    }
+    unpacked.push(copy);
+  });
+
+  const seenIds = new Set();
+  const out = [];
+  unpacked.forEach((it) => {
+    if (!it.id) {
+      it.id = newItemId();
+      changed = true;
+    }
+    if (seenIds.has(it.id)) {
+      changed = true;
+      return;
+    }
+    seenIds.add(it.id);
+    if (isTrash) {
+      const ts = Number(it.deletedAtTs);
+      if (!Number.isFinite(ts) || ts <= 0) {
+        it.deletedAtTs = now;
+        changed = true;
+      } else if ((now - ts) > TRASH_TTL_MS) {
+        changed = true;
+        return;
+      }
+    } else {
+      const ts = Number(it.archivedAtTs);
+      if (!Number.isFinite(ts) || ts <= 0) {
+        it.archivedAtTs = now;
+        changed = true;
+      }
+    }
+    out.push(it);
+  });
+
+  return { items: out, changed };
+}
+
+function applyGroupColorToDrawerEl(el, color) {
+  if (!el) return;
+  const c = String(color || '').trim();
+  if (c) {
+    const lum = typeof colorLuminance === 'function' ? colorLuminance(c) : 0.4;
+    el.style.setProperty('--grp-accent', c);
+    el.style.setProperty('--grp-arrow', lum < 0.55 ? '#ffffff' : '#1a202c');
+    el.classList.add('has-group-color');
+  } else {
+    el.style.removeProperty('--grp-accent');
+    el.style.removeProperty('--grp-arrow');
+    el.classList.remove('has-group-color');
+  }
+}
+
+function applyGroupColorToCaption(cap, color) {
+  if (!cap || cap.classList.contains('is-sink')) return;
+  const c = String(color || '').trim();
+  cap.dataset.groupColor = c;
+  if (c) {
+    const lum = colorLuminance(c);
+    cap.style.setProperty('--grp-accent', c);
+    cap.style.setProperty('--grp-arrow', lum < 0.55 ? '#ffffff' : '#1a202c');
+    cap.classList.add('has-group-color');
+  } else {
+    cap.style.removeProperty('--grp-accent');
+    cap.style.removeProperty('--grp-arrow');
+    cap.classList.remove('has-group-color');
+  }
+}
+
 function createGroupCaption(group) {
   const sink = !!group.sink;
   const cap = document.createElement('div');
   cap.className = 'group-caption' + (sink ? ' is-sink' : '');
   cap.dataset.groupId = sink ? SINK_GROUP_ID : group.id;
   const title = sink ? 'БЕЗ ГРУППЫ' : ((group.name || '').trim() || 'Группа');
+  if (!sink && group && group.color) applyGroupColorToCaption(cap, group.color);
 
   const face = document.createElement('div');
   face.className = 'group-face';
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'group-toggle';
-  toggle.title = 'Свернуть/Развернуть группу | Двойной клик — свернуть/развернуть все фильтры внутри';
+  toggle.title = 'Клик — свернуть/развернуть группу | Двойной клик — все фильтры внутри';
   toggle.innerHTML = GROUP_CHEVRON;
   const titleBtn = document.createElement('button');
   titleBtn.type = 'button';
@@ -5081,78 +5580,111 @@ function createGroupCaption(group) {
   titleEl.className = 'group-title';
   titleEl.textContent = title;
   titleBtn.appendChild(titleEl);
-  if (!sink) {
-    const cntPill = document.createElement('span');
-    cntPill.className = 'group-active-count';
-    cntPill.hidden = true;
-    titleBtn.appendChild(cntPill);
-  }
+  const cntPill = document.createElement('span');
+  cntPill.className = 'group-active-count';
+  cntPill.hidden = true;
+  titleBtn.appendChild(cntPill);
   const DIST_ORDER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg>';
   const DIST_BALANCED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>';
-  const initDistMode = (!sink && group && group.distributionMode === 'balanced') ? 'balanced' : 'order';
+  const initDistMode = (group && group.distributionMode === 'balanced') ? 'balanced' : 'order';
   cap.dataset.distMode = initDistMode;
 
-  let groupDistBtn = null;
-  let groupSwitch = null;
-  if (!sink) {
-
-    groupDistBtn = document.createElement('button');
-    groupDistBtn.type = 'button';
-    groupDistBtn.className = 'group-dist-btn' + (initDistMode === 'balanced' ? ' is-balanced' : '');
-    const paintDistBtn = () => {
-      const bal = cap.dataset.distMode === 'balanced';
-      groupDistBtn.classList.toggle('is-balanced', bal);
-      groupDistBtn.innerHTML = bal ? DIST_BALANCED_SVG : DIST_ORDER_SVG;
-      groupDistBtn.title = bal
-        ? 'Распределение в группе: Равномерно (пропорционально % лимита) · Нажмите, чтобы переключить на «По порядку»'
-        : 'Распределение в группе: По порядку (сверху вниз) · Нажмите, чтобы переключить на «Равномерно»';
-    };
+  const groupDistBtn = document.createElement('button');
+  groupDistBtn.type = 'button';
+  groupDistBtn.className = 'group-dist-btn' + (initDistMode === 'balanced' ? ' is-balanced' : '');
+  let groupMoreBtn = null;
+  const paintDistBtn = () => {
+    const bal = cap.dataset.distMode === 'balanced';
+    groupDistBtn.classList.toggle('is-balanced', bal);
+    if (groupMoreBtn) groupMoreBtn.classList.toggle('has-balanced', bal);
+    groupDistBtn.innerHTML = bal ? DIST_BALANCED_SVG : DIST_ORDER_SVG;
+    groupDistBtn.title = bal
+      ? 'Распределение в группе: Равномерно (пропорционально % лимита) · Нажмите, чтобы переключить на «По порядку»'
+      : 'Распределение в группе: По порядку (сверху вниз) · Нажмите, чтобы переключить на «Равномерно»';
+  };
+  paintDistBtn();
+  groupDistBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (document.documentElement.classList.contains('run-locked')) return;
+    cap.dataset.distMode = cap.dataset.distMode === 'balanced' ? 'order' : 'balanced';
     paintDistBtn();
-    groupDistBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      cap.dataset.distMode = cap.dataset.distMode === 'balanced' ? 'order' : 'balanced';
-      paintDistBtn();
-      saveOptions();
+    saveOptions();
+  });
+  const groupSwitch = document.createElement('label');
+  groupSwitch.className = 'switch group-master-switch';
+  groupSwitch.title = sink ? 'Включить/Выключить все фильтры без группы' : 'Включить/Выключить все фильтры в группе';
+  groupSwitch.innerHTML = '<input type="checkbox" class="group-master-toggle"><span class="slider"></span>';
+  groupSwitch.addEventListener('click', (e) => e.stopPropagation());
+  const gInp = groupSwitch.querySelector('.group-master-toggle');
+  gInp.addEventListener('change', (e) => {
+    e.stopPropagation();
+    if (document.documentElement.classList.contains('run-locked')) return;
+    const targetChecked = !!gInp.checked;
+    sectionRules(cap).forEach((ruleEl) => {
+      const box = ruleEl.querySelector('.rule-active');
+      if (box) box.checked = targetChecked;
+      ruleEl.classList.toggle('disabled', !targetChecked);
     });
-    groupSwitch = document.createElement('label');
-    groupSwitch.className = 'switch group-master-switch';
-    groupSwitch.title = 'Включить/Выключить все фильтры в группе';
-    groupSwitch.innerHTML = '<input type="checkbox" class="group-master-toggle"><span class="slider"></span>';
-    groupSwitch.addEventListener('click', (e) => e.stopPropagation());
-    const gInp = groupSwitch.querySelector('.group-master-toggle');
-    gInp.addEventListener('change', (e) => {
-      e.stopPropagation();
-      const targetChecked = !!gInp.checked;
-      sectionRules(cap).forEach((ruleEl) => {
-        const box = ruleEl.querySelector('.rule-active');
-        if (box) box.checked = targetChecked;
-        ruleEl.classList.toggle('disabled', !targetChecked);
-      });
-      saveOptions();
-    });
-  }
+    saveOptions();
+  });
   const handle = document.createElement('button');
   handle.type = 'button';
   handle.className = 'drag-handle';
   handle.title = 'Переместить группу';
   handle.innerHTML = GROUP_GRIP;
 
-  const MORE_DOTS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>';
-  const ARCHIVE_BOX_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>';
-  const TRASH_BIN_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+  const ADD_RULE_PLUS_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+  const ARCHIVE_BOX_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"></rect><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path><path d="M10 13h4"></path></svg>';
+  const TRASH_BIN_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
 
-  const buildGroupMoreWrap = () => {
-    const wrap = document.createElement('div');
-    wrap.className = 'hr-more-wrap';
-    const tray = document.createElement('div');
-    tray.className = 'hr-more-tray';
+  const MORE_DOTS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>';
+
+  const buildGroupActionBtns = (includeAddAndDist, sinkOnly) => {
+    const actions = document.createElement('div');
+    actions.className = 'group-actions';
+    if (includeAddAndDist) {
+      const gAdd = document.createElement('button');
+      gAdd.type = 'button';
+      gAdd.className = 'group-add-rule-btn';
+      gAdd.title = sinkOnly ? 'Добавить фильтр в «БЕЗ ГРУППЫ»' : 'Добавить фильтр в эту группу';
+      gAdd.setAttribute('aria-label', gAdd.title);
+      gAdd.innerHTML = ADD_RULE_PLUS_SVG;
+      gAdd.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (document.documentElement.classList.contains('run-locked')) return;
+        if (cap.classList.contains('collapsed')) setGroupCollapsed(cap, false);
+        const existingInGroup = sectionRules(cap);
+        const anchorAfter = existingInGroup.length ? existingInGroup[existingInGroup.length - 1] : cap;
+        const newRuleEl = addRuleDOM();
+        if (newRuleEl && anchorAfter && anchorAfter.parentNode) {
+          anchorAfter.parentNode.insertBefore(newRuleEl, anchorAfter.nextSibling);
+          newRuleEl.classList.remove('collapsed', 'group-folded');
+          newRuleEl.querySelectorAll('textarea').forEach((ta) => autoResizeTextarea(ta));
+          saveOptions();
+          saveOptionsView();
+          layoutRulesMasonry();
+          requestAnimationFrame(() => {
+            newRuleEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            const ni = newRuleEl.querySelector('.rule-name');
+            if (ni) ni.focus();
+          });
+        }
+      });
+      actions.appendChild(gAdd);
+      if (sinkOnly) {
+        if (groupDistBtn) actions.appendChild(groupDistBtn);
+        return actions;
+      }
+    }
     const gArch = document.createElement('button');
     gArch.type = 'button';
     gArch.className = 'group-archive-btn';
     gArch.title = 'В архив целиком (вместе с фильтрами группы)';
+    gArch.setAttribute('aria-label', 'В архив целиком');
     gArch.innerHTML = ARCHIVE_BOX_SVG;
     gArch.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
       cap.classList.remove('is-more-open');
       archiveGroupCaption(cap);
     });
@@ -5160,46 +5692,47 @@ function createGroupCaption(group) {
     gDel.type = 'button';
     gDel.className = 'group-delete-btn';
     gDel.title = 'Удалить группу (фильтры останутся в «БЕЗ ГРУППЫ»)';
+    gDel.setAttribute('aria-label', 'Удалить группу');
     gDel.innerHTML = TRASH_BIN_SVG;
     gDel.addEventListener('click', (e) => {
       e.stopPropagation();
-      cap.classList.remove('is-more-open');
-      showHrChoiceMenu(
-        'Удалить группу?',
-        'Сама группа удалится, а её фильтры останутся в разделе «БЕЗ ГРУППЫ».',
-        [
-          {
-            label: 'Удалить только группу',
-            desc: 'Перенести фильтры в «БЕЗ ГРУППЫ» и удалить заголовок.',
-            onSelect: () => deleteGroupCaption(cap)
-          },
-          {
-            label: 'Отправить в Архив целиком',
-            desc: 'Скрыть группу вместе со всеми её фильтрами в Архив.',
-            onSelect: () => archiveGroupCaption(cap)
-          }
-        ]
-      );
+      if (document.documentElement.classList.contains('run-locked')) return;
+      triggerTwoClickConfirm(gDel, () => {
+        if (document.documentElement.classList.contains('run-locked')) return;
+        cap.classList.remove('is-more-open');
+        deleteGroupCaption(cap);
+      }, { confirmTitle: 'Нажмите ещё раз, чтобы удалить группу' });
     });
-    tray.append(gArch, gDel);
-    const moreBtn = document.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'hr-more-btn';
-    moreBtn.title = 'Действия с группой (в архив, удалить)';
-    moreBtn.setAttribute('aria-label', 'Действия с группой');
-    moreBtn.innerHTML = MORE_DOTS_SVG;
-    moreBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !cap.classList.contains('is-more-open');
-      closeAllMoreTrays(cap);
-      cap.classList.toggle('is-more-open', willOpen);
-    });
-    wrap.append(tray, moreBtn);
-    return wrap;
+    if (includeAddAndDist) {
+      const moreWrap = document.createElement('div');
+      moreWrap.className = 'hr-more-wrap';
+      const moreTray = document.createElement('div');
+      moreTray.className = 'hr-more-tray';
+      if (groupDistBtn) moreTray.appendChild(groupDistBtn);
+      moreTray.append(gArch, gDel);
+      groupMoreBtn = document.createElement('button');
+      groupMoreBtn.type = 'button';
+      groupMoreBtn.className = 'hr-more-btn' + (cap.dataset.distMode === 'balanced' ? ' has-balanced' : '');
+      groupMoreBtn.title = 'Ещё действия (распределение, в архив, удалить)';
+      groupMoreBtn.setAttribute('aria-label', 'Ещё действия');
+      groupMoreBtn.innerHTML = MORE_DOTS_SVG;
+      groupMoreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (document.documentElement.classList.contains('run-locked')) return;
+        const willOpen = !cap.classList.contains('is-more-open');
+        closeAllMoreTrays(cap);
+        cap.classList.toggle('is-more-open', willOpen);
+      });
+      moreWrap.append(moreTray, groupMoreBtn);
+      actions.appendChild(moreWrap);
+      return actions;
+    }
+    actions.append(gArch, gDel);
+    return actions;
   };
 
-  if (groupSwitch) face.append(toggle, titleBtn, groupDistBtn, buildGroupMoreWrap(), groupSwitch, handle);
-  else face.append(toggle, titleBtn, handle);
+  if (sink) face.append(toggle, titleBtn, buildGroupActionBtns(true, true), groupSwitch, handle);
+  else face.append(toggle, titleBtn, buildGroupActionBtns(true, false), groupSwitch, handle);
   cap.appendChild(face);
   let groupToggleTimer = null;
   const toggleAllRulesInGroup = () => {
@@ -5246,10 +5779,12 @@ function createGroupCaption(group) {
 
   const edit = document.createElement('div');
   edit.className = 'group-edit';
+  const editRow = document.createElement('div');
+  editRow.className = 'group-edit-row';
   const editToggle = document.createElement('button');
   editToggle.type = 'button';
   editToggle.className = 'group-toggle';
-  editToggle.title = 'Свернуть/Развернуть группу | Двойной клик — свернуть/развернуть все фильтры внутри';
+  editToggle.title = 'Клик — свернуть/развернуть группу | Двойной клик — все фильтры внутри';
   editToggle.innerHTML = GROUP_CHEVRON;
   bindGroupToggleClicks(editToggle);
   const input = document.createElement('input');
@@ -5268,23 +5803,66 @@ function createGroupCaption(group) {
   editHandle.className = 'drag-handle';
   editHandle.title = 'Переместить группу';
   editHandle.innerHTML = GROUP_GRIP;
-  edit.append(editToggle, input, saveGroupBtn, buildGroupMoreWrap(), editHandle);
+  editRow.append(editToggle, input, saveGroupBtn, buildGroupActionBtns(false), editHandle);
+
+  const colorRow = document.createElement('div');
+  colorRow.className = 'group-color-row';
+  const colorLabel = document.createElement('span');
+  colorLabel.className = 'group-color-label';
+  colorLabel.textContent = 'Цвет:';
+  colorRow.appendChild(colorLabel);
+  const syncColorDots = () => {
+    const cur = cap.dataset.groupColor || '';
+    colorRow.querySelectorAll('.group-color-dot').forEach((d) => {
+      d.classList.toggle('selected', (d.dataset.color || '') === cur);
+    });
+  };
+  GROUP_COLOR_PALETTE.forEach((hex) => {
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'group-color-dot' + (!hex ? ' is-none' : '');
+    dot.dataset.color = hex;
+    if (hex) dot.style.backgroundColor = hex;
+    dot.title = hex ? 'Выбрать цвет группы' : 'Без цвета';
+    dot.setAttribute('aria-label', dot.title);
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyGroupColorToCaption(cap, hex);
+      syncColorDots();
+      saveOptions();
+    });
+    colorRow.appendChild(dot);
+  });
+  syncColorDots();
+
+  edit.append(editRow, colorRow);
   cap.appendChild(edit);
   saveGroupBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (document.documentElement.classList.contains('run-locked')) return;
     const nextName = input.value.trim() || cap.dataset.groupName || 'Группа';
     cap.dataset.groupName = nextName;
     titleEl.textContent = nextName;
-    cap.classList.remove('editing', 'is-more-open');
+    cap.classList.remove('editing');
     saveOptions();
   });
 
   titleBtn.addEventListener('click', () => {
-    cap.classList.remove('is-more-open');
+    if (document.documentElement.classList.contains('run-locked')) return;
     cap.classList.toggle('editing');
     if (cap.classList.contains('editing')) {
+      syncColorDots();
       input.focus();
       input.select();
+    }
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveGroupBtn.click();
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      cap.classList.remove('editing');
     }
   });
   input.addEventListener('input', () => {
@@ -5301,44 +5879,53 @@ function createGroupCaption(group) {
 
 function closeAllMoreTrays(exceptEl) {
   document.querySelectorAll('#rules-container .is-more-open').forEach((el) => {
-    if (el !== exceptEl) el.classList.remove('is-more-open');
+    if (el !== exceptEl) {
+      if (armedConfirmBtn && el.contains(armedConfirmBtn)) disarmConfirmBtn(armedConfirmBtn);
+      el.classList.remove('is-more-open');
+    }
   });
 }
 
 function archiveGroupCaption(cap) {
+  if (document.documentElement.classList.contains('run-locked')) return;
   if (!cap || cap.classList.contains('is-sink')) return;
-  const groupId = cap.dataset.groupId || newItemId();
-  const nameInput = cap.querySelector('.group-name-input');
-  const titleSpan = cap.querySelector('.group-title');
-  const groupName = (nameInput && nameInput.value.trim()) || (titleSpan && titleSpan.textContent.trim()) || 'Группа';
-  const distMode = cap.dataset.distMode === 'balanced' ? 'balanced' : 'order';
+  const meta = readGroupMetaFromCaption(cap);
+  const groupId = (meta && meta.groupId) || newItemId();
+  const groupName = (meta && meta.groupName) || 'Группа';
+  const groupColor = (meta && meta.groupColor) || '';
+  const groupDistMode = (meta && meta.groupDistMode) || 'order';
   const ruleEls = sectionRules(cap);
+  const nowTs = Date.now();
+  const archivedAtStr = formatDrawerDateShort(nowTs);
   const rulesSnap = ruleEls.map((el) => {
     const s = serializeRuleElement(el);
-    if (s) s.groupId = groupId;
+    if (!s) return null;
+    s.groupId = groupId;
+    s.groupName = groupName;
+    s.groupColor = groupColor;
+    s.groupDistMode = groupDistMode;
+    s.archivedAt = archivedAtStr;
+    s.archivedAtTs = nowTs;
     return s;
   }).filter(Boolean);
-
-  const now = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  const groupEntry = {
-    kind: 'group',
-    id: 'grp_arch_' + groupId + '_' + Date.now(),
-    groupId,
-    name: groupName,
-    distributionMode: distMode,
-    rules: rulesSnap,
-    archivedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
-  };
+  const movingIds = new Set(rulesSnap.map(r => r.id));
 
   ruleEls.forEach((el) => el.remove());
   cap.remove();
   saveOptions();
   refreshAllMultiSelects();
   saveOptionsView();
-  chrome.storage.local.get(['archivedRules'], (res) => {
-    const prev = Array.isArray(res && res.archivedRules) ? res.archivedRules : [];
-    const nextArchive = [groupEntry].concat(prev.filter(x => x && x.id !== groupEntry.id));
+  chrome.storage.local.get(['archivedRules', 'landingGroups'], (res) => {
+    const norm = normalizeAndCleanDrawerList(res && res.archivedRules, 'archive', res && res.landingGroups);
+    let nextArchive = syncSiblingGroupMetaInDrawerList(norm.items, {
+      groupId,
+      groupName,
+      groupColor,
+      groupDistMode
+    });
+    if (rulesSnap.length > 0) {
+      nextArchive = rulesSnap.concat(nextArchive.filter(x => x && !movingIds.has(x.id)));
+    }
     chrome.storage.local.set({ archivedRules: nextArchive }, () => {
       if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
     });
@@ -5356,6 +5943,8 @@ function ensureSink() {
 }
 
 function deleteGroupCaption(cap) {
+  if (document.documentElement.classList.contains('run-locked')) return;
+  const meta = readGroupMetaFromCaption(cap);
   const sink = ensureSink();
   const moving = sectionRules(cap);
   let anchor = sink;
@@ -5371,6 +5960,16 @@ function deleteGroupCaption(cap) {
   cap.remove();
   syncGroupFold();
   saveOptions();
+  if (meta && meta.groupId) {
+    chrome.storage.local.get(['trashedRules', 'landingGroups'], (res) => {
+      const norm = normalizeAndCleanDrawerList(res && res.trashedRules, 'trash', res && res.landingGroups);
+      if (!norm.items.some(x => x && x.groupId === meta.groupId)) return;
+      const synced = syncSiblingGroupMetaInDrawerList(norm.items, meta);
+      chrome.storage.local.set({ trashedRules: synced }, () => {
+        if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
+      });
+    });
+  }
 }
 
 function addGroup() {
@@ -5466,7 +6065,9 @@ function saveOptions() {
     if (el.classList.contains('group-caption')) {
       if (el.classList.contains('is-sink')) {
         currentGroupId = '';
-        groups.push({ id: SINK_GROUP_ID });
+        const sinkObj = { id: SINK_GROUP_ID };
+        if (el.dataset.distMode === 'balanced') sinkObj.distributionMode = 'balanced';
+        groups.push(sinkObj);
         return;
       }
       currentGroupId = el.dataset.groupId;
@@ -5475,6 +6076,7 @@ function saveOptions() {
       const distMode = el.dataset.distMode === 'balanced' ? 'balanced' : 'order';
       const gObj = { id: currentGroupId, name };
       if (distMode === 'balanced') gObj.distributionMode = 'balanced';
+      if (el.dataset.groupColor) gObj.color = el.dataset.groupColor;
       groups.push(gObj);
       return;
     }
@@ -5759,12 +6361,12 @@ function restoreOptions() {
     groups.forEach((group) => {
       if (!group || typeof group.id !== 'string' || !group.id || seenGroups.has(group.id)) return;
       if (group.id === SINK_GROUP_ID) {
-        if (!sink) sink = createGroupCaption({ sink: true });
+        if (!sink) sink = createGroupCaption({ sink: true, distributionMode: group.distributionMode || 'order' });
         container.appendChild(sink);
         return;
       }
       seenGroups.add(group.id);
-      container.appendChild(createGroupCaption({ id: group.id, name: group.name || 'Группа', distributionMode: group.distributionMode || 'order' }));
+      container.appendChild(createGroupCaption({ id: group.id, name: group.name || 'Группа', distributionMode: group.distributionMode || 'order', color: group.color || '' }));
     });
     if (!sink) {
       sink = createGroupCaption({ sink: true });
@@ -5784,6 +6386,7 @@ function restoreOptions() {
     syncAllGroupMasterToggles();
     if (dirty || recoveredFromProfile) saveOptions();
     enforceExhaustedRules();
+    if (document.documentElement.classList.contains('run-locked')) syncRunLockUI(true);
     if (window.__hrPendingRestoreFocusId) {
       const focusId = window.__hrPendingRestoreFocusId;
       window.__hrPendingRestoreFocusId = '';
@@ -5816,76 +6419,6 @@ function restoreOptions() {
       }
     }
   });
-}
-
-function showHrChoiceMenu(title, subtitle, items, onCancel) {
-  const prev = document.querySelector('.hr-choice-backdrop');
-  if (prev) prev.remove();
-  const backdrop = document.createElement('div');
-  backdrop.className = 'hr-choice-backdrop';
-  const card = document.createElement('div');
-  card.className = 'hr-choice-card';
-  card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-modal', 'true');
-
-  const h = document.createElement('div');
-  h.className = 'hr-choice-title';
-  h.textContent = title;
-  card.appendChild(h);
-
-  if (subtitle) {
-    const sub = document.createElement('div');
-    sub.className = 'hr-choice-sub';
-    sub.textContent = subtitle;
-    card.appendChild(sub);
-  }
-
-  let closed = false;
-  const close = (cancelled) => {
-    if (closed) return;
-    closed = true;
-    document.removeEventListener('keydown', onKey);
-    backdrop.remove();
-    if (cancelled && typeof onCancel === 'function') onCancel();
-  };
-  const onKey = (e) => {
-    if (e.key === 'Escape') close(true);
-  };
-  document.addEventListener('keydown', onKey);
-
-  (items || []).forEach((it) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'hr-choice-item';
-    const lbl = document.createElement('span');
-    lbl.className = 'hr-choice-item-label';
-    lbl.textContent = it.label;
-    btn.appendChild(lbl);
-    if (it.desc) {
-      const d = document.createElement('span');
-      d.className = 'hr-choice-item-desc';
-      d.textContent = it.desc;
-      btn.appendChild(d);
-    }
-    btn.addEventListener('click', () => {
-      close(false);
-      if (typeof it.onSelect === 'function') it.onSelect();
-    });
-    card.appendChild(btn);
-  });
-
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'hr-choice-cancel';
-  cancelBtn.textContent = 'Отмена';
-  cancelBtn.addEventListener('click', () => close(true));
-  card.appendChild(cancelBtn);
-
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close(true);
-  });
-  backdrop.appendChild(card);
-  document.body.appendChild(backdrop);
 }
 
 function mergeFiltersWithExisting(existingRules, existingGroups, incomingRules, incomingGroups) {
@@ -5959,54 +6492,124 @@ function exportFiltersOnlyToPc() {
 }
 
 function openExportPcChoiceMenu() {
-  showHrChoiceMenu(
-    'Сохранить на ПК',
-    'Выберите, что записать в файл:',
-    [
+  openDockChoiceMenu({
+    key: 'pc-export',
+    source: 'push',
+    title: 'СОХРАНЕНИЕ НА ПК',
+    toggle: true,
+    items: [
       {
         label: 'Только фильтры',
-        desc: 'Для команды. Без ключей, ссылок на скрипты, архива и корзины.',
-        onSelect: () => exportFiltersOnlyToPc()
+        desc: 'Без ключей, ссылок и архива',
+        onSelect: () => {
+          exportFiltersOnlyToPc();
+          showDbSyncStatus('Файл фильтров сохранён на ПК', 'ok');
+        }
       },
       {
-        label: 'Всё с ключами',
-        desc: 'Полная копия для себя (фильтры, архив, ключи и ссылки).',
-        onSelect: () => exportUnifiedSettings()
+        label: 'Полная копия',
+        desc: 'Фильтры, архив, ключи и настройки',
+        onSelect: () => {
+          exportUnifiedSettings();
+          showDbSyncStatus('Полная копия сохранена на ПК', 'ok');
+        }
       }
     ]
-  );
+  });
+}
+
+function applyAiAndDadataToUI(toSet) {
+  if (!toSet || typeof toSet !== 'object') return;
+  const gToggle = document.getElementById('gemini-master-toggle');
+  const gWrap = document.getElementById('gemini-fields-wrapper');
+  const gKey = document.getElementById('gemini-key-input');
+  const gBase = document.getElementById('gemini-base-input');
+  const gModel = document.getElementById('gemini-model-select');
+  if (gToggle && toSet.geminiEnabled !== undefined) {
+    gToggle.checked = toSet.geminiEnabled === true;
+    if (gWrap) gWrap.classList.toggle('disabled', !gToggle.checked);
+  }
+  if (gKey && toSet.geminiApiKey !== undefined) gKey.value = toSet.geminiApiKey || '';
+  if (gBase && toSet.geminiApiBase !== undefined) gBase.value = toSet.geminiApiBase || '';
+  if (gModel) {
+    if (Array.isArray(toSet.geminiModelsList)) {
+      gModel.innerHTML = '';
+      if (toSet.geminiModelsList.length === 0) {
+        gModel.innerHTML = '<option value="">Список пуст</option>';
+      } else {
+        toSet.geminiModelsList.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m; opt.textContent = m;
+          if (m === (toSet.geminiModel || '')) opt.selected = true;
+          gModel.appendChild(opt);
+        });
+      }
+    } else if (toSet.geminiModel) {
+      if (!Array.from(gModel.options).some(o => o.value === toSet.geminiModel)) {
+        const opt = document.createElement('option');
+        opt.value = toSet.geminiModel; opt.textContent = toSet.geminiModel;
+        gModel.appendChild(opt);
+      }
+      gModel.value = toSet.geminiModel;
+    }
+  }
+
+  const dToggle = document.getElementById('dadata-master-toggle');
+  const dWrap = document.getElementById('dadata-fields-wrapper');
+  const dKey = document.getElementById('dadata-key-input');
+  const dSecret = document.getElementById('dadata-secret-input');
+  if (dToggle && toSet.dadataEnabled !== undefined) {
+    dToggle.checked = toSet.dadataEnabled !== false;
+    if (dWrap) dWrap.classList.toggle('disabled', !dToggle.checked);
+  }
+  if (toSet.dadataMode) {
+    const radio = document.querySelector(`input[name="dadata-mode"][value="${toSet.dadataMode}"]`);
+    if (radio) radio.checked = true;
+  }
+  if (dKey && toSet.dadataKey !== undefined) dKey.value = toSet.dadataKey || '';
+  if (dSecret && toSet.dadataSecret !== undefined) dSecret.value = toSet.dadataSecret || '';
 }
 
 function exportUnifiedSettings() {
   saveOptions();
   const currentTableCfg = getCurrentTableConfig();
-  chrome.storage.local.set({ tableSettings: currentTableCfg }, () => {
-    chrome.storage.local.get(null, (allData) => {
-      const storageDump = Object.assign({}, allData || {});
-      delete storageDump.trashedRules;
-      // Подхватываем также актуальные значения полей AI и DaData, если они введены в интерфейсе
-      const gToggle = document.getElementById('gemini-master-toggle');
-      const gKey = document.getElementById('gemini-key-input');
-      const gBase = document.getElementById('gemini-base-input');
-      const gModel = document.getElementById('gemini-model-select');
-      if (gToggle) storageDump.geminiEnabled = gToggle.checked;
-      if (gKey && gKey.value.trim()) storageDump.geminiApiKey = gKey.value.trim();
-      if (gBase && gBase.value.trim()) storageDump.geminiApiBase = gBase.value.trim();
-      if (gModel && gModel.value) storageDump.geminiModel = gModel.value;
-      if (gModel && gModel.options && gModel.options.length) {
-        const list = Array.from(gModel.options).map(o => o.value).filter(Boolean);
-        if (list.length) storageDump.geminiModelsList = list;
-      }
+  chrome.storage.local.get(null, (allData) => {
+    const storageDump = Object.assign({}, allData || {});
+    delete storageDump.trashedRules;
+    const prevTableCfg = (storageDump.tableSettings && typeof storageDump.tableSettings === 'object') ? storageDump.tableSettings : {};
+    const mergedTableCfg = Object.assign({}, prevTableCfg, currentTableCfg);
+    storageDump.tableSettings = mergedTableCfg;
+    // Подхватываем также актуальные значения полей AI, DaData и Notify, если они введены в интерфейсе
+    const gToggle = document.getElementById('gemini-master-toggle');
+    const gKey = document.getElementById('gemini-key-input');
+    const gBase = document.getElementById('gemini-base-input');
+    const gModel = document.getElementById('gemini-model-select');
+    if (gToggle) storageDump.geminiEnabled = gToggle.checked;
+    if (gKey && gKey.value.trim()) storageDump.geminiApiKey = gKey.value.trim();
+    if (gBase && gBase.value.trim()) storageDump.geminiApiBase = gBase.value.trim();
+    if (gModel && gModel.value) storageDump.geminiModel = gModel.value;
+    if (gModel && gModel.options && gModel.options.length) {
+      const list = Array.from(gModel.options).map(o => o.value).filter(Boolean);
+      if (list.length) storageDump.geminiModelsList = list;
+    }
 
-      const dToggle = document.getElementById('dadata-master-toggle');
-      const dMode = document.querySelector('input[name="dadata-mode"]:checked');
-      const dKey = document.getElementById('dadata-key-input');
-      const dSecret = document.getElementById('dadata-secret-input');
-      if (dToggle) storageDump.dadataEnabled = dToggle.checked;
-      if (dMode) storageDump.dadataMode = dMode.value;
-      if (dKey && dKey.value.trim()) storageDump.dadataKey = dKey.value.trim();
-      if (dSecret && dSecret.value.trim()) storageDump.dadataSecret = dSecret.value.trim();
+    const dToggle = document.getElementById('dadata-master-toggle');
+    const dMode = document.querySelector('input[name="dadata-mode"]:checked');
+    const dKey = document.getElementById('dadata-key-input');
+    const dSecret = document.getElementById('dadata-secret-input');
+    if (dToggle) storageDump.dadataEnabled = dToggle.checked;
+    if (dMode) storageDump.dadataMode = dMode.value;
+    if (dKey && dKey.value.trim()) storageDump.dadataKey = dKey.value.trim();
+    if (dSecret && dSecret.value.trim()) storageDump.dadataSecret = dSecret.value.trim();
 
+    const toPersist = { tableSettings: mergedTableCfg };
+    if (typeof window.__collectPushConfig === 'function') {
+      const pushCfg = window.__collectPushConfig();
+      storageDump.pushAlertSettings = pushCfg;
+      toPersist.pushAlertSettings = pushCfg;
+    }
+
+    chrome.storage.local.set(toPersist, () => {
       const backupData = {
         version: 8,
         exportDate: new Date().toISOString(),
@@ -6015,7 +6618,7 @@ function exportUnifiedSettings() {
         archivedRules: storageDump.archivedRules || [],
         landingEnabled: storageDump.landingEnabled !== false,
         landingAutoSubmitEnabled: storageDump.landingAutoSubmitEnabled === true,
-        tableSettings: storageDump.tableSettings || currentTableCfg,
+        tableSettings: mergedTableCfg,
         allStorage: storageDump
       };
       downloadJsonFile(backupData, 'kuper_backup');
@@ -6034,7 +6637,9 @@ function importUnifiedSettings(event) {
       const isArrayFormat = Array.isArray(imported);
       const isObjFormat = !isArrayFormat && imported && typeof imported === 'object';
       if (!isArrayFormat && !isObjFormat) {
-        alert('❌ Некорректный формат файла бэкапа.');
+        openDockBackupRow('pull', 'ЗАГРУЗКА С ПК', 'pc-import-status');
+        hideDockBackupMenus();
+        showDbSyncStatus('Некорректный формат файла бэкапа', 'err');
         return;
       }
       const isFullBackup = isObjFormat && imported.allStorage && typeof imported.allStorage === 'object';
@@ -6052,25 +6657,29 @@ function importUnifiedSettings(event) {
       const menuItems = [
         {
           label: 'Заменить фильтры',
-          desc: 'Старые фильтры удалятся, поставятся новые. Ключи и ссылки останутся.',
+          desc: 'Старые фильтры заменятся (ключи останутся)',
           onSelect: () => {
             chrome.storage.local.set({ highlightRules: incomingRules, landingGroups: incomingGroups }, () => {
               document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
               restoreOptions();
-              alert(`✅ Фильтры заменены (${incomingRules.length}). Ключи и ссылки сохранены.`);
+              openDockBackupRow('pull', 'ЗАГРУЗКА С ПК', 'pc-import-status');
+              hideDockBackupMenus();
+              showDbSyncStatus(`Фильтры заменены (${incomingRules.length}). Ключи и ссылки сохранены`, 'ok');
             });
           }
         },
         {
-          label: 'Добавить фильтры',
-          desc: 'Старые останутся, совпадающие обновятся, новые добавятся. Ключи не трогаются.',
+          label: 'Добавить к текущим',
+          desc: 'Совпадения обновятся, новые добавятся',
           onSelect: () => {
             chrome.storage.local.get(['highlightRules', 'landingGroups'], (cur) => {
               const merged = mergeFiltersWithExisting(cur.highlightRules, cur.landingGroups, incomingRules, incomingGroups);
               chrome.storage.local.set({ highlightRules: merged.rules, landingGroups: merged.groups }, () => {
                 document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
                 restoreOptions();
-                alert(`✅ Добавлено: ${merged.added}, обновлено: ${merged.updated}.`);
+                openDockBackupRow('pull', 'ЗАГРУЗКА С ПК', 'pc-import-status');
+                hideDockBackupMenus();
+                showDbSyncStatus(`Добавлено: ${merged.added}, обновлено: ${merged.updated}`, 'ok');
               });
             });
           }
@@ -6080,7 +6689,7 @@ function importUnifiedSettings(event) {
       if (isFullBackup) {
         menuItems.push({
           label: 'Восстановить всё',
-          desc: 'Заменить всё из файла: фильтры, архив, ключи, токены и ссылки.',
+          desc: 'Фильтры, архив, ключи и настройки',
           onSelect: () => {
             const toSet = Object.assign({}, imported.allStorage);
             delete toSet.trashedRules;
@@ -6112,63 +6721,36 @@ function importUnifiedSettings(event) {
                 applyTableSettingsToUI(toSet.tableSettings);
               }
 
-              // Обновляем UI AI и DaData
-              const gToggle = document.getElementById('gemini-master-toggle');
-              const gWrap = document.getElementById('gemini-fields-wrapper');
-              const gKey = document.getElementById('gemini-key-input');
-              const gBase = document.getElementById('gemini-base-input');
-              const gModel = document.getElementById('gemini-model-select');
-              if (gToggle) {
-                gToggle.checked = toSet.geminiEnabled === true;
-                if (gWrap) gWrap.classList.toggle('disabled', !gToggle.checked);
+              // Обновляем UI AI, DaData, Notify и источника
+              applyAiAndDadataToUI(toSet);
+              if (typeof window.__applyPushSettingsToUI === 'function') {
+                window.__applyPushSettingsToUI(toSet.pushAlertSettings || {});
               }
-              if (gKey && toSet.geminiApiKey !== undefined) gKey.value = toSet.geminiApiKey || '';
-              if (gBase && toSet.geminiApiBase !== undefined) gBase.value = toSet.geminiApiBase || '';
-              if (gModel && Array.isArray(toSet.geminiModelsList)) {
-                gModel.innerHTML = '';
-                if (toSet.geminiModelsList.length === 0) {
-                  gModel.innerHTML = '<option value="">Список пуст</option>';
-                } else {
-                  toSet.geminiModelsList.forEach(m => {
-                    const opt = document.createElement('option');
-                    opt.value = m; opt.textContent = m;
-                    if (m === (toSet.geminiModel || '')) opt.selected = true;
-                    gModel.appendChild(opt);
-                  });
-                }
+              if (toSet.activeSourceMode && typeof window.__applySourceModeToUI === 'function') {
+                window.__applySourceModeToUI(toSet.activeSourceMode);
               }
-
-              const dToggle = document.getElementById('dadata-master-toggle');
-              const dWrap = document.getElementById('dadata-fields-wrapper');
-              const dKey = document.getElementById('dadata-key-input');
-              const dSecret = document.getElementById('dadata-secret-input');
-              if (dToggle) {
-                dToggle.checked = toSet.dadataEnabled !== false;
-                if (dWrap) dWrap.classList.toggle('disabled', !dToggle.checked);
-              }
-              if (toSet.dadataMode) {
-                const radio = document.querySelector(`input[name="dadata-mode"][value="${toSet.dadataMode}"]`);
-                if (radio) radio.checked = true;
-              }
-              if (dKey && toSet.dadataKey !== undefined) dKey.value = toSet.dadataKey || '';
-              if (dSecret && toSet.dadataSecret !== undefined) dSecret.value = toSet.dadataSecret || '';
               if (typeof window.__syncHrDrawerBadges === 'function') window.__syncHrDrawerBadges();
               updateStats();
-
-              alert('✅ Все настройки расширения успешно загружены!');
+              openDockBackupRow('pull', 'ЗАГРУЗКА С ПК', 'pc-import-status');
+              hideDockBackupMenus();
+              showDbSyncStatus('Все настройки успешно загружены', 'ok');
             });
           }
         });
       }
 
-      showHrChoiceMenu(
-        'Загрузка с ПК',
-        `${isFullBackup ? 'Полный бэкап' : 'Только фильтры'} · фильтров в файле: ${incomingRules.length}`,
-        menuItems
-      );
+      openDockChoiceMenu({
+        key: 'pc-import',
+        source: 'pull',
+        title: 'ЗАГРУЗКА С ПК',
+        subtitle: `${isFullBackup ? 'Полная копия' : 'Только фильтры'} · фильтров в файле: ${incomingRules.length}`,
+        items: menuItems
+      });
     } catch (err) {
       try { chrome.runtime.sendMessage({ action: 'appendErrorLog', level: 'ОШИБКА', message: 'Импорт JSON: ' + ((err && err.message) || err) }, () => void chrome.runtime.lastError); } catch (_) {}
-      alert('❌ Ошибка чтения файла JSON: ' + err.message);
+      openDockBackupRow('pull', 'ЗАГРУЗКА С ПК', 'pc-import-status');
+      hideDockBackupMenus();
+      showDbSyncStatus('Ошибка чтения файла JSON: ' + ((err && err.message) || err), 'err');
     }
   };
   reader.readAsText(file);
@@ -6224,7 +6806,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const newest = changes.notificationHistory.newValue[0];
     if (newest && newest.id && String(newest.id) !== lastNotifSoundId) {
       lastNotifSoundId = String(newest.id);
-      playNotificationSound(newest.tone || 'ok');
+      const isCaptchaEv = /капч|captcha/i.test(`${newest.title || ''} ${newest.message || ''}`);
+      playNotificationSound(isCaptchaEv ? 'captcha' : (newest.tone || 'ok'));
     }
   }
   if (changes.tableLastByRule) {
@@ -6245,7 +6828,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.tableLastCandidate) {
     tableLastCandidate = changes.tableLastCandidate.newValue || null;
-    fillLastRow(document.getElementById('table-last-row'), tableLastCandidate, { showFilters: false });
   }
 });
 
@@ -6339,138 +6921,12 @@ function paintLandingQueueCount(count) {
   }
 }
 
-let exportCalMonth = new Date();
-let exportRangeFrom = null;
-let exportRangeTo = null;
-let exportMarkedDays = new Set();
 const EXPORT_MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 
 function exportDayKey(date) {
   return date.getFullYear() + '-' + date.getMonth() + '-' + date.getDate();
 }
 
-function exportIds(which) {
-  const prefix = which === 'table' ? 'table' : 'landing';
-  return {
-    row: prefix + '-export-row',
-    btn: prefix + '-export-candidates',
-    cal: prefix + '-export-cal',
-    today: prefix + '-export-today',
-    go: prefix + '-export-go',
-    note: prefix + '-export-note'
-  };
-}
-
-function setExportNote(text) {
-  ['landing-export-note', 'table-export-note'].forEach((id) => {
-    const note = document.getElementById(id);
-    if (note) note.textContent = text;
-  });
-}
-
-function setCandidateExportOpen(open, which) {
-  const names = ['landing', 'table'];
-  if (!open) {
-    names.forEach((name) => {
-      const ids = exportIds(name);
-      const row = document.getElementById(ids.row);
-      const btn = document.getElementById(ids.btn);
-      if (row) row.classList.remove('open');
-      if (btn) btn.classList.remove('excel-on');
-    });
-    return;
-  }
-  const current = which === 'table' ? 'table' : 'landing';
-  suppressSearchScrollClose = true;
-  setTimeout(() => { suppressSearchScrollClose = false; }, 400);
-  setLandingSearchOpen(false);
-  setLandingClockOpen(false);
-  names.forEach((name) => {
-    const ids = exportIds(name);
-    const row = document.getElementById(ids.row);
-    const btn = document.getElementById(ids.btn);
-    const on = name === current;
-    if (row) row.classList.toggle('open', on);
-    if (btn) btn.classList.toggle('excel-on', on);
-    const note = document.getElementById(ids.note);
-    if (note) note.textContent = '';
-  });
-  exportRangeFrom = null;
-  exportRangeTo = null;
-  exportCalMonth = new Date();
-  chrome.storage.local.get('candidateLog', (res) => {
-    const marks = new Set();
-    (Array.isArray(res.candidateLog) ? res.candidateLog : []).forEach((row) => {
-      const day = parseCrmDay(row && row.crmDate);
-      if (day) marks.add(exportDayKey(new Date(day.getFullYear(), day.getMonth(), day.getDate())));
-    });
-    exportMarkedDays = marks;
-    paintExportCalendar();
-  });
-}
-
-function onExportCalendarClick(event) {
-  event.stopPropagation();
-  const nav = event.target.closest('[data-cal]');
-  if (nav) {
-    const step = nav.dataset.cal === 'prev' ? -1 : 1;
-    exportCalMonth = new Date(exportCalMonth.getFullYear(), exportCalMonth.getMonth() + step, 1);
-    paintExportCalendar();
-    return;
-  }
-  const dayBtn = event.target.closest('[data-day]');
-  if (!dayBtn) return;
-  const parts = dayBtn.dataset.day.split('-').map(Number);
-  const day = new Date(parts[0], parts[1], parts[2]);
-  if (!exportRangeFrom || exportRangeTo) {
-    exportRangeFrom = day;
-    exportRangeTo = null;
-  } else if (day < exportRangeFrom) {
-    exportRangeTo = exportRangeFrom;
-    exportRangeFrom = day;
-  } else {
-    exportRangeTo = day;
-  }
-  setExportNote('');
-  paintExportCalendar();
-}
-
-function paintExportCalendar() {
-  const hosts = ['landing-export-cal', 'table-export-cal'].map((id) => document.getElementById(id)).filter(Boolean);
-  if (!hosts.length) return;
-  const year = exportCalMonth.getFullYear();
-  const month = exportCalMonth.getMonth();
-  const today = new Date();
-  const todayKey = exportDayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate()));
-  const fromKey = exportRangeFrom ? exportDayKey(exportRangeFrom) : '';
-  const toKey = exportRangeTo ? exportDayKey(exportRangeTo) : '';
-  const first = new Date(year, month, 1);
-  const lead = (first.getDay() + 6) % 7;
-  const start = new Date(year, month, 1 - lead);
-  let cells = '';
-  'пн вт ср чт пт сб вс'.split(' ').forEach((name) => {
-    cells += '<div class="export-cal-dow">' + name + '</div>';
-  });
-  for (let i = 0; i < 42; i += 1) {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-    const key = exportDayKey(day);
-    const classes = ['export-cal-day'];
-    if (day.getMonth() !== month) classes.push('out');
-    if (exportMarkedDays.has(key)) classes.push('has');
-    if (key === todayKey) classes.push('today');
-    const fromTime = exportRangeFrom ? exportRangeFrom.getTime() : 0;
-    const toTime = exportRangeTo ? exportRangeTo.getTime() : 0;
-    if (fromKey && key === fromKey) classes.push('edge');
-    else if (toKey && key === toKey) classes.push('edge');
-    else if (fromTime && toTime && day.getTime() > fromTime && day.getTime() < toTime) classes.push('in-range');
-    cells += '<button type="button" class="' + classes.join(' ') + '" data-day="' + key + '">' + day.getDate() + '</button>';
-  }
-  const html = '<div class="export-cal-head"><button type="button" class="export-cal-nav" data-cal="prev" aria-label="Предыдущий месяц">‹</button><div class="export-cal-title">' + EXPORT_MONTHS[month] + ' ' + year + '</div><button type="button" class="export-cal-nav" data-cal="next" aria-label="Следующий месяц">›</button></div><div class="export-cal-grid">' + cells + '</div>';
-  hosts.forEach((host) => { host.innerHTML = html; });
-}
-
-let clockMonth = new Date();
-let clockDay = null;
 let landingTimeWindow = null;
 
 function normalizeClockTime(value) {
@@ -6526,182 +6982,30 @@ function normalizeLandingClock(raw) {
   return { date: formatExportDay(day), from: normalizeClockTime(raw.from), to: normalizeClockTime(raw.to) };
 }
 
-function clockIds(which) {
-  const prefix = which === 'table' ? 'table' : 'landing';
-  return {
-    row: prefix + '-clock-row',
-    btn: prefix + '-clock-btn',
-    cal: prefix + '-clock-cal',
-    from: prefix + '-clock-from',
-    to: prefix + '-clock-to',
-    save: prefix + '-clock-save',
-    note: prefix + '-clock-note'
-  };
-}
-
-function clockDraft(which) {
-  const ids = clockIds(which || 'landing');
-  const fromNode = document.getElementById(ids.from);
-  const toNode = document.getElementById(ids.to);
-  let from = normalizeClockTime(fromNode && fromNode.value);
-  let to = normalizeClockTime(toNode && toNode.value);
-  if (from && to && from > to) {
-    const swap = from;
-    from = to;
-    to = swap;
-  }
-  return {
-    date: clockDay ? formatExportDay(clockDay) : '',
-    from: from,
-    to: to
-  };
-}
-
 function paintLandingClockButton() {
   paintHubDockButton();
 }
 
-function fillClockFields(which) {
-  const ids = clockIds(which);
-  const saved = landingTimeWindow;
-  const from = document.getElementById(ids.from);
-  const to = document.getElementById(ids.to);
-  if (from) from.value = saved && saved.from ? saved.from : '';
-  if (to) to.value = saved && saved.to ? saved.to : '';
-  const note = document.getElementById(ids.note);
-  if (note) note.textContent = '';
-}
-
-function setLandingClockOpen(open, which) {
-  if (open && (!which || which === 'landing')) closeAllLandingPopovers('clock');
-  const names = ['landing', 'table'];
-  if (!open) {
-    names.forEach((name) => {
-      const row = document.getElementById(clockIds(name).row);
-      if (row) row.classList.remove('open');
-    });
-    paintLandingClockButton();
-    return;
-  }
-  const current = which === 'table' ? 'table' : 'landing';
-  suppressSearchScrollClose = true;
-  setTimeout(() => { suppressSearchScrollClose = false; }, 400);
-  setLandingSearchOpen(false);
-  setCandidateExportOpen(false);
-  setAutoSubmitRowOpen(false);
-  names.forEach((name) => {
-    if (name === current) return;
-    const row = document.getElementById(clockIds(name).row);
-    if (row) row.classList.remove('open');
-  });
-  const row = document.getElementById(clockIds(current).row);
-  if (!row) return;
-  const saved = landingTimeWindow;
-  clockDay = saved ? parseCrmDay(saved.date) : null;
-  clockMonth = clockDay ? new Date(clockDay.getFullYear(), clockDay.getMonth(), 1) : new Date();
-  fillClockFields(current);
-  paintLandingClock();
-  row.classList.add('open');
-  paintLandingClockButton();
-}
-
-function onLandingClockClick(event) {
-  event.stopPropagation();
-  const nav = event.target.closest('[data-cal]');
-  if (nav) {
-    const step = nav.dataset.cal === 'prev' ? -1 : 1;
-    clockMonth = new Date(clockMonth.getFullYear(), clockMonth.getMonth() + step, 1);
-    paintLandingClock();
-    return;
-  }
-  const dayBtn = event.target.closest('[data-day]');
-  if (!dayBtn) return;
-  const parts = dayBtn.dataset.day.split('-').map(Number);
-  const day = new Date(parts[0], parts[1], parts[2]);
-  if (clockDay && exportDayKey(clockDay) === exportDayKey(day)) clockDay = null;
-  else clockDay = day;
-  ['landing', 'table'].forEach((which) => {
-    const note = document.getElementById(clockIds(which).note);
-    if (note) note.textContent = '';
-  });
-  paintLandingClock();
-}
-
-function paintLandingClock() {
-  const hosts = ['landing-clock-cal', 'table-clock-cal'].map((id) => document.getElementById(id)).filter(Boolean);
-  if (!hosts.length) return;
-  const year = clockMonth.getFullYear();
-  const month = clockMonth.getMonth();
-  const today = new Date();
-  const todayKey = exportDayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate()));
-  const picked = clockDay ? exportDayKey(clockDay) : '';
-  const first = new Date(year, month, 1);
-  const lead = (first.getDay() + 6) % 7;
-  const start = new Date(year, month, 1 - lead);
-  let cells = '';
-  'пн вт ср чт пт сб вс'.split(' ').forEach((name) => {
-    cells += '<div class="export-cal-dow">' + name + '</div>';
-  });
-  for (let i = 0; i < 42; i += 1) {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-    const key = exportDayKey(day);
-    const classes = ['export-cal-day'];
-    if (day.getMonth() !== month) classes.push('out');
-    if (key === todayKey) classes.push('today');
-    if (picked && key === picked) classes.push('edge');
-    cells += '<button type="button" class="' + classes.join(' ') + '" data-day="' + key + '">' + day.getDate() + '</button>';
-  }
-  const markup = '<div class="export-cal-head"><button type="button" class="export-cal-nav" data-cal="prev" aria-label="Предыдущий месяц">‹</button><div class="export-cal-title">' + EXPORT_MONTHS[month] + ' ' + year + '</div><button type="button" class="export-cal-nav" data-cal="next" aria-label="Следующий месяц">›</button></div><div class="export-cal-grid">' + cells + '</div>';
-  hosts.forEach((host) => { host.innerHTML = markup; });
-}
-
-function saveLandingClock(which) {
-  const draft = clockDraft(which);
-  ['landing', 'table'].forEach((name) => {
-    const ids = clockIds(name);
-    const from = document.getElementById(ids.from);
-    const to = document.getElementById(ids.to);
-    if (from) from.value = draft.from;
-    if (to) to.value = draft.to;
-    const note = document.getElementById(ids.note);
-    if (note) note.textContent = '';
-  });
-  if (!draft.date) {
-    landingTimeWindow = null;
-    chrome.storage.local.remove('landingTimeWindow');
-    paintLandingClockButton();
-    return;
-  }
-  landingTimeWindow = draft;
-  savedParseWindow = Object.assign({}, draft);
-  savedAutoWindow = Object.assign({}, draft);
-  chrome.storage.local.set({ landingTimeWindow: draft, parseTimeWindow: savedParseWindow, autoTimeWindow: savedAutoWindow });
-  paintLandingClockButton();
-}
-
-function clearCandidateLog() {
-  chrome.storage.local.get('candidateLog', (res) => {
-    const rows = Array.isArray(res.candidateLog) ? res.candidateLog : [];
-    if (!rows.length) return;
-    if (!confirm('Очистить список кандидатов?\nВ расширении ' + rows.length + ' строк. Скачанный файл не удалится.')) return;
-    chrome.storage.local.set({ candidateLog: [] });
-  });
-}
-
 function parseCrmDay(value) {
   const text = String(value || '').trim().toLowerCase().replace(/ё/g, 'е');
+  const makeValidDate = (y, m0, d) => {
+    const dt = new Date(y, m0, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m0 || dt.getDate() !== d) return null;
+    return dt;
+  };
   let match = text.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
   if (match) {
     let year = Number(match[3]);
     if (year < 100) year += 2000;
-    return new Date(year, Number(match[2]) - 1, Number(match[1]));
+    return makeValidDate(year, Number(match[2]) - 1, Number(match[1]));
   }
   match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (match) return makeValidDate(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   const months = { января: 0, февраля: 1, марта: 2, апреля: 3, мая: 4, июня: 5, июля: 6, августа: 7, сентября: 8, октября: 9, ноября: 10, декабря: 11 };
   match = text.match(/^(\d{1,2})\s+([а-я]+)(?:\s+(\d{4}))?$/);
   if (match && Object.prototype.hasOwnProperty.call(months, match[2])) {
-    return new Date(match[3] ? Number(match[3]) : new Date().getFullYear(), months[match[2]], Number(match[1]));
+    const y = match[3] ? Number(match[3]) : new Date().getFullYear();
+    return makeValidDate(y, months[match[2]], Number(match[1]));
   }
   return null;
 }
@@ -6709,237 +7013,6 @@ function parseCrmDay(value) {
 function formatExportDay(date) {
   const pad = (value) => String(value).padStart(2, '0');
   return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' + date.getFullYear();
-}
-
-function exportCandidatesForDay(date) {
-  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  exportCandidateBook(day, day);
-}
-
-function exportCandidatesForRange() {
-  if (!exportRangeFrom) {
-    setExportNote('Выберите дату');
-    return;
-  }
-  exportCandidateBook(exportRangeFrom, exportRangeTo || exportRangeFrom);
-}
-
-const NAME_PARSE_HEADER = ['Время', 'Дата CRM', 'Время CRM', 'ФИО из CRM', 'Фамилия', 'Имя', 'Отчество', 'Пол', 'Откуда пол', 'Уменьшительное', 'Полное ФИО', 'Латиница', 'Угадано', 'Пометка', 'Сервис', 'DaData режим', 'DaData запрос', 'DaData ответ', 'DaData итог', 'DaData почему', 'Gemini модель', 'Gemini запрос', 'Gemini ответ', 'Gemini итог'];
-
-function nameParseRowCells(row) {
-  return [
-    row.at || '',
-    row.crmDate || '',
-    row.crmTime || '',
-    row.crm || '',
-    row.surname || '',
-    row.name || '',
-    row.patronymic || '',
-    row.gender || '',
-    row.genderSource || '',
-    row.diminutive || '',
-    row.fullFio || '',
-    row.latin || '',
-    row.guessed || '',
-    row.note || '',
-    row.service || '',
-    row.dadataMode || '',
-    row.dadataQuery || '',
-    row.dadataAnswer || '',
-    row.dadataResult || '',
-    row.dadataWhy || '',
-    row.geminiModel || '',
-    row.geminiQuery || '',
-    row.geminiAnswer || '',
-    row.geminiResult || ''
-  ];
-}
-
-function exportNameParseLog() {
-  chrome.storage.local.get(['nameParseLog', 'nameParsePrompts'], (res) => {
-    const rows = Array.isArray(res.nameParseLog) ? res.nameParseLog : [];
-    if (!rows.length) return;
-    const sheets = [{ name: 'Разбор', header: NAME_PARSE_HEADER, rows: rows.map(nameParseRowCells) }];
-    const prompts = Array.isArray(res.nameParsePrompts) ? res.nameParsePrompts : [];
-    if (prompts.length) {
-      sheets.push({
-        name: 'Запрос',
-        header: ['Время', 'Модель', 'Температура', 'Что уходит', 'Инструкция'],
-        rows: prompts.map((item) => [item.at || '', item.model || '', item.temperature || '', item.sent || '', item.text || ''])
-      });
-    }
-    const blob = buildCandidateXlsx(sheets);
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'razbor_fio_' + formatExportDay(new Date()) + '.xlsx';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
-}
-
-function exportCandidateBook(from, to) {
-  chrome.storage.local.get('candidateLog', (res) => {
-    const rows = (Array.isArray(res.candidateLog) ? res.candidateLog : []).filter((row) => {
-      const day = parseCrmDay(row && row.crmDate);
-      if (!day) return false;
-      const stamp = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-      return stamp >= from.getTime() && stamp <= to.getTime();
-    });
-    if (!rows.length) {
-      setExportNote('Записей нет');
-      return;
-    }
-    setExportNote('');
-    const groups = new Map();
-    rows.forEach((row) => {
-      const day = parseCrmDay(row.crmDate);
-      const name = formatExportDay(day);
-      if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(row);
-    });
-    const sheets = Array.from(groups.keys()).sort((a, b) => {
-      const left = parseCrmDay(a).getTime();
-      const right = parseCrmDay(b).getTime();
-      return left - right;
-    }).map((name) => ({
-      name,
-      rows: groups.get(name).slice().sort((a, b) => String(a.crmTime || '').localeCompare(String(b.crmTime || ''), 'ru')).map(candidateRowCells)
-    }));
-    const blob = buildCandidateXlsx(sheets);
-    const link = document.createElement('a');
-    const fromName = formatExportDay(from);
-    const toName = formatExportDay(to);
-    link.href = URL.createObjectURL(blob);
-    link.download = fromName === toName ? ('kandidaty_' + fromName + '.xlsx') : ('kandidaty_' + fromName + '_' + toName + '.xlsx');
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
-}
-
-function candidateRowCells(row) {
-  return [
-    row.crmTime || '',
-    row.processedAt || '',
-    row.fio || '',
-    row.fioCrm || '',
-    shownPhone(row.phone) || '',
-    row.role || '',
-    row.city || '',
-    Array.isArray(row.filters) ? row.filters.filter(Boolean).join(', ') : '',
-    row.outcome === 'sent' ? 'Отправлен' : 'Сбой'
-  ];
-}
-
-function xmlText(value) {
-  return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function buildCandidateXlsx(sheets, header) {
-  const fallbackHeader = header || ['Время', 'Время обработки', 'ФИО', 'ФИО из CRM', 'Телефон', 'Роль', 'Город', 'Фильтры', 'Итог'];
-  const files = [];
-  const overrides = [];
-  const workbookSheets = [];
-  sheets.forEach((sheet, index) => {
-    const sheetName = 'sheet' + (index + 1) + '.xml';
-    const head = sheet.header || fallbackHeader;
-    files.push({ name: 'xl/worksheets/' + sheetName, data: utf8Bytes(worksheetXml([head].concat(sheet.rows))) });
-    overrides.push('<Override PartName="/xl/worksheets/' + sheetName + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
-    workbookSheets.push('<sheet name="' + xmlText(sheet.name).replace(/"/g, '') + '" sheetId="' + (index + 1) + '" r:id="rId' + (index + 1) + '"/>');
-  });
-  const rels = sheets.map((_, index) => '<Relationship Id="rId' + (index + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (index + 1) + '.xml"/>').join('');
-  files.unshift({ name: 'xl/_rels/workbook.xml.rels', data: utf8Bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rels + '</Relationships>') });
-  files.unshift({ name: 'xl/workbook.xml', data: utf8Bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + workbookSheets.join('') + '</sheets></workbook>') });
-  files.unshift({ name: '[Content_Types].xml', data: utf8Bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + overrides.join('') + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>') });
-  files.unshift({ name: '_rels/.rels', data: utf8Bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>') });
-  return new Blob([zipStore(files)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-}
-
-function worksheetXml(rows) {
-  const body = rows.map((row, rowIndex) => {
-    const cells = row.map((value, columnIndex) => {
-      const ref = xlsxColumn(columnIndex) + (rowIndex + 1);
-      return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlText(value) + '</t></is></c>';
-    }).join('');
-    return '<row r="' + (rowIndex + 1) + '">' + cells + '</row>';
-  }).join('');
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + body + '</sheetData></worksheet>';
-}
-
-function xlsxColumn(index) {
-  let n = index + 1;
-  let name = '';
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    name = String.fromCharCode(65 + rem) + name;
-    n = Math.floor((n - 1) / 26);
-  }
-  return name;
-}
-
-function utf8Bytes(text) {
-  return new TextEncoder().encode(text);
-}
-
-function concatBytes(parts) {
-  const total = parts.reduce((sum, part) => sum + part.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  parts.forEach((part) => {
-    out.set(part, offset);
-    offset += part.length;
-  });
-  return out;
-}
-
-function zipStore(files) {
-  const locals = [];
-  const centrals = [];
-  let offset = 0;
-  files.forEach((file) => {
-    const name = utf8Bytes(file.name);
-    const data = file.data;
-    const crc = crc32(data);
-    const local = concatBytes([
-      u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0),
-      u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0),
-      name, data
-    ]);
-    const central = concatBytes([
-      u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0),
-      u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0), u16(0), u16(0), u16(0),
-      u32(0), u32(offset), name
-    ]);
-    locals.push(local);
-    centrals.push(central);
-    offset += local.length;
-  });
-  const centralDir = concatBytes(centrals);
-  const end = concatBytes([
-    u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length),
-    u32(centralDir.length), u32(offset), u16(0)
-  ]);
-  return concatBytes(locals.concat([centralDir, end]));
-}
-
-function u16(value) {
-  return new Uint8Array([value & 255, (value >> 8) & 255]);
-}
-
-function u32(value) {
-  return new Uint8Array([value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >> 24) & 255]);
-}
-
-function crc32(bytes) {
-  let crc = ~0;
-  for (let i = 0; i < bytes.length; i += 1) {
-    crc ^= bytes[i];
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (~crc) >>> 0;
 }
 
 
@@ -7011,18 +7084,17 @@ function syncHubResumeBanner() {
   const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
   const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
-  function setPushStatus(msg, isErr) {
+  function setPushStatus(msg, tone) {
     if (!pushStatusLine) return;
-    pushStatusLine.textContent = msg || '';
-    pushStatusLine.style.color = isErr ? '#dc2626' : '#16a34a';
-    pushStatusLine.style.display = msg ? 'block' : 'none';
+    const mappedTone = tone === true ? 'tone-err' : (tone === false ? 'tone-ok' : (tone || ''));
+    applyNoticeBanner(pushStatusLine, msg || '', msg ? mappedTone : '');
   }
   if (pushStatusLine) {
-    pushStatusLine.addEventListener('dblclick', () => setPushStatus('', false));
+    pushStatusLine.addEventListener('dblclick', () => setPushStatus('', ''));
   }
 
   function syncPushDim() {
-    if (pushFieldsWrap) pushFieldsWrap.classList.toggle('is-off', !(pushToggle && pushToggle.checked));
+    if (pushFieldsWrap) pushFieldsWrap.classList.toggle('disabled', !(pushToggle && pushToggle.checked));
   }
 
   function applyPushChannelUI(ch) {
@@ -7054,27 +7126,34 @@ function syncHubResumeBanner() {
   function savePushConfig(showFeedback) {
     chrome.storage.local.set({ pushAlertSettings: collectPushConfig() }, () => {
       if (showFeedback) {
-        setPushStatus('Настройки уведомлений сохранены', false);
+        if (pushSaveBtn) flashSavedOk(pushSaveBtn);
+        setPushStatus('Настройки уведомлений сохранены', 'tone-ok');
         setTimeout(() => {
           if (pushStatusLine && pushStatusLine.textContent === 'Настройки уведомлений сохранены') {
-            setPushStatus('', false);
+            setPushStatus('', '');
           }
         }, 2200);
       }
     });
   }
 
-  chrome.storage.local.get(['pushAlertSettings'], (res) => {
-    const cfg = (res && res.pushAlertSettings && typeof res.pushAlertSettings === 'object') ? res.pushAlertSettings : {};
-    if (pushToggle) pushToggle.checked = !!cfg.enabled;
-    if (pushNtfyInput) pushNtfyInput.value = cfg.ntfyTopic || '';
-    if (pushTgToken) pushTgToken.value = cfg.tgToken || '';
-    if (pushTgChat) pushTgChat.value = cfg.tgChatId || '';
-    if (pushMaxToken) pushMaxToken.value = cfg.maxToken || '';
-    if (pushMaxTarget) pushMaxTarget.value = cfg.maxTarget || '';
-    applyPushChannelUI(cfg.channel || 'ntfy');
-    applyMaxTypeUI(cfg.maxTargetType || 'chat_id');
+  function applyPushSettingsToUI(cfg) {
+    const c = (cfg && typeof cfg === 'object') ? cfg : {};
+    if (pushToggle) pushToggle.checked = !!c.enabled;
+    if (pushNtfyInput) pushNtfyInput.value = c.ntfyTopic || '';
+    if (pushTgToken) pushTgToken.value = c.tgToken || '';
+    if (pushTgChat) pushTgChat.value = c.tgChatId || '';
+    if (pushMaxToken) pushMaxToken.value = c.maxToken || '';
+    if (pushMaxTarget) pushMaxTarget.value = c.maxTarget || '';
+    applyPushChannelUI(c.channel || 'ntfy');
+    applyMaxTypeUI(c.maxTargetType || 'chat_id');
     syncPushDim();
+  }
+  window.__applyPushSettingsToUI = applyPushSettingsToUI;
+  window.__collectPushConfig = collectPushConfig;
+
+  chrome.storage.local.get(['pushAlertSettings'], (res) => {
+    applyPushSettingsToUI(res && res.pushAlertSettings);
   });
 
   chBtns.forEach((b) => {
@@ -7121,7 +7200,7 @@ function syncHubResumeBanner() {
       }
       pushNtfyInput.value = 'hr_kuper_' + rnd;
       savePushConfig(false);
-      setPushStatus('Канал создан — подпишитесь на него в приложении ntfy', false);
+      setPushStatus('Канал создан — подпишитесь на него в приложении ntfy', 'tone-ok');
     });
   }
 
@@ -7129,18 +7208,18 @@ function syncHubResumeBanner() {
     pushNtfyCopyBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const val = pushNtfyInput.value.trim();
-      if (!val) { setPushStatus('Сначала введите или создайте канал', true); return; }
+      if (!val) { setPushStatus('Сначала введите или создайте канал', 'tone-warn'); return; }
       navigator.clipboard.writeText(val).then(
         () => {
           pushNtfyCopyBtn.innerHTML = CHECK_SVG;
           pushNtfyCopyBtn.classList.add('is-copied');
-          setPushStatus('Название канала скопировано', false);
+          setPushStatus('Название канала скопировано', 'tone-ok');
           setTimeout(() => {
             pushNtfyCopyBtn.innerHTML = COPY_SVG;
             pushNtfyCopyBtn.classList.remove('is-copied');
           }, 1400);
         },
-        () => setPushStatus('Не удалось скопировать', true)
+        () => setPushStatus('Не удалось скопировать', 'tone-err')
       );
     });
   }
@@ -7150,76 +7229,212 @@ function syncHubResumeBanner() {
       e.stopPropagation();
       savePushConfig();
       pushTestBtn.disabled = true;
-      setPushStatus('Отправляем тест...', false);
+      setPushStatus('Отправляем тест...', 'tone-info');
       chrome.runtime.sendMessage({ action: 'testExternalAlert', config: collectPushConfig() }, (resp) => {
         pushTestBtn.disabled = false;
         if (chrome.runtime.lastError) {
-          setPushStatus('Ошибка связи с расширением', true);
+          playNotificationSound('ui-warn');
+          setPushStatus('Ошибка связи с расширением', 'tone-err');
           return;
         }
         if (resp && resp.success) {
-          setPushStatus('Тест отправлен — проверьте телефон', false);
+          playNotificationSound('ui-ok');
+          setPushStatus('Тест отправлен — проверьте телефон', 'tone-ok');
         } else {
-          setPushStatus('Ошибка: ' + ((resp && resp.error) || 'не удалось отправить'), true);
+          playNotificationSound('ui-warn');
+          setPushStatus('Ошибка: ' + ((resp && resp.error) || 'не удалось отправить'), 'tone-err');
         }
       });
     });
   }
 
-  // --- Кнопка «Проверить всё» в 3-м блоке док-бара ---
+  // --- Окно «Проверить всё» (#dock-health-row) ---
   const healthBtn = document.getElementById('dock-health-check-btn');
-  const parseNoteForHealth = document.getElementById('landing-parse-note');
-  if (parseNoteForHealth) {
-    parseNoteForHealth.addEventListener('dblclick', () => {
-      parseNoteForHealth.classList.remove('open', 'health-notice');
+  const healthRow = document.getElementById('dock-health-row');
+  const healthTitleEl = document.getElementById('dock-health-title');
+  const healthListEl = document.getElementById('dock-health-list');
+  const healthRefreshBtn = document.getElementById('dock-health-refresh-btn');
+  let healthRunSeq = 0;
+  let lastHealthCheckAt = 0;
+  const HEALTH_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  function isHealthNoticeOpen() {
+    return !!(healthRow && healthRow.classList.contains('open'));
+  }
+
+  function closeHealthCheckNotice() {
+    healthRunSeq += 1;
+    if (healthBtn) {
+      healthBtn.disabled = false;
+      healthBtn.classList.remove('is-checking', 'health-open');
+    }
+    if (healthRefreshBtn) {
+      healthRefreshBtn.disabled = false;
+      healthRefreshBtn.classList.remove('spinning');
+    }
+    if (healthRow) {
+      healthRow.classList.remove('open');
+    }
+  }
+  window.__closeHealthCheckNotice = closeHealthCheckNotice;
+
+  function runHealthCheckFlow() {
+    if (!healthRow || !healthListEl) return;
+    closeAllLandingPopovers('health');
+    const seq = ++healthRunSeq;
+    lastHealthCheckAt = 0;
+    if (healthTitleEl) healthTitleEl.textContent = 'ПРОВЕРКА ПОДКЛЮЧЕНИЙ';
+    if (healthBtn) healthBtn.classList.add('is-checking', 'health-open');
+    if (healthRefreshBtn) {
+      healthRefreshBtn.disabled = true;
+      healthRefreshBtn.classList.add('spinning');
+    }
+    healthRow.classList.add('open');
+    healthListEl.innerHTML = '<div class="health-notice-line" style="justify-content:center; color:var(--muted);">Проверяем подключения...</div>';
+    chrome.runtime.sendMessage({ action: 'runServicesHealthCheck' }, (resp) => {
+      if (seq !== healthRunSeq) return;
+      if (healthBtn) healthBtn.classList.remove('is-checking');
+      if (healthRefreshBtn) {
+        healthRefreshBtn.disabled = false;
+        healthRefreshBtn.classList.remove('spinning');
+      }
+      if (!isHealthNoticeOpen()) return;
+      if (chrome.runtime.lastError || !resp || !resp.success || !Array.isArray(resp.results)) {
+        playNotificationSound('ui-warn');
+        healthListEl.innerHTML = '<div class="health-notice-line st-err" style="justify-content:center;">Ошибка проверки подключений — повторите попытку</div>';
+        return;
+      }
+      const activeItems = resp.results.filter((x) => x && x.status !== 'off');
+      if (!activeItems.length) {
+        playNotificationSound('ui-warn');
+        healthListEl.innerHTML = '<div class="health-notice-line st-warn" style="justify-content:center;">Нет активных подключений</div>';
+        return;
+      }
+      const healthHasIssues = activeItems.some((x) => x.status === 'err' || x.status === 'warn');
+      playNotificationSound(healthHasIssues ? 'ui-warn' : 'ui-ok');
+      lastHealthCheckAt = Date.now();
+      if (healthTitleEl) {
+        const now = new Date(lastHealthCheckAt);
+        const pad = (n) => String(n).padStart(2, '0');
+        healthTitleEl.textContent = `ПРОВЕРКА ПОДКЛЮЧЕНИЙ · ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      }
+      const renderHealthRow = (item) => {
+        const st = item.status === 'err' ? 'err' : (item.status === 'warn' ? 'warn' : 'ok');
+        const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
+        return `<div class="health-notice-line st-${st}"><span class="health-notice-name"><span>${icon}</span><span>${escLastHtml(item.name)}</span></span><span class="health-notice-detail">${escLastHtml(item.detail)}</span></div>`;
+      };
+      const buildHealthGroup = (title, status, detail, children, autoOpen) => {
+        const st = status === 'err' ? 'err' : (status === 'warn' ? 'warn' : 'ok');
+        const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
+        const hasChildren = Array.isArray(children) && children.length > 0;
+        const wrap = document.createElement('div');
+        wrap.className = 'dock-health-group' + (autoOpen && hasChildren ? ' is-open' : '');
+        const headBtn = document.createElement('button');
+        headBtn.type = 'button';
+        headBtn.className = `dock-health-group-head health-notice-line st-${st}`;
+        headBtn.innerHTML = `<span class="health-notice-name"><span>${icon}</span><span>${escLastHtml(title)}</span></span><span class="dock-health-group-right"><span class="health-notice-detail">${escLastHtml(detail)}</span>${hasChildren ? '<span class="dock-health-chevron"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>' : ''}</span>`;
+        wrap.appendChild(headBtn);
+        if (hasChildren) {
+          const body = document.createElement('div');
+          body.className = 'dock-health-group-body';
+          body.hidden = !autoOpen;
+          body.innerHTML = children.map(renderHealthRow).join('');
+          wrap.appendChild(body);
+          headBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const willOpen = body.hidden;
+            body.hidden = !willOpen;
+            wrap.classList.toggle('is-open', willOpen);
+          });
+        } else {
+          headBtn.disabled = true;
+        }
+        return wrap;
+      };
+
+      const isPartnerEntry = (x) => x && (x.kind === 'partners' || x.name === 'Партнёрские таблицы');
+      const serviceItems = activeItems.filter((x) => !isPartnerEntry(x));
+      const partnerEntry = activeItems.find(isPartnerEntry) || null;
+
+      healthListEl.innerHTML = '';
+      if (serviceItems.length) {
+        const svcTitle = document.createElement('div');
+        svcTitle.className = 'dock-health-section-title';
+        svcTitle.textContent = 'Сервисы';
+        healthListEl.appendChild(svcTitle);
+        const svcFrag = document.createElement('div');
+        svcFrag.innerHTML = serviceItems.map(renderHealthRow).join('');
+        while (svcFrag.firstChild) healthListEl.appendChild(svcFrag.firstChild);
+      }
+
+      const filtersZone = document.createElement('div');
+      filtersZone.className = 'dock-health-filters-zone';
+      filtersZone.hidden = true;
+      const fltTitle = document.createElement('div');
+      fltTitle.className = 'dock-health-section-title';
+      fltTitle.textContent = 'Фильтры';
+      filtersZone.appendChild(fltTitle);
+
+      if (partnerEntry) {
+        filtersZone.hidden = false;
+        const pAutoOpen = partnerEntry.status === 'err' || partnerEntry.status === 'warn';
+        filtersZone.appendChild(buildHealthGroup('Таблицы партнёров', partnerEntry.status, partnerEntry.detail, partnerEntry.children, pAutoOpen));
+      }
+      healthListEl.appendChild(filtersZone);
+
+      // Дополнительно проверяем доступность ссылок активных лендингов
+      chrome.runtime.sendMessage({ action: 'checkLandingLinks' }, (linkResp) => {
+        if (seq !== healthRunSeq || !isHealthNoticeOpen()) return;
+        if (chrome.runtime.lastError || !linkResp || !linkResp.ok || !Array.isArray(linkResp.results) || !linkResp.results.length) return;
+        const list = linkResp.results;
+        const total = list.length;
+        const okCnt = list.filter((x) => x && x.status === 'ok').length;
+        const errCnt = list.filter((x) => x && x.status === 'err').length;
+        const warnCnt = list.filter((x) => x && x.status === 'warn').length;
+        const grpStatus = errCnt > 0 ? 'err' : (warnCnt > 0 ? 'warn' : 'ok');
+        const grpDetail = `Доступно ${okCnt}/${total}`;
+        filtersZone.hidden = false;
+        filtersZone.appendChild(buildHealthGroup('Лендинги', grpStatus, grpDetail, list, grpStatus !== 'ok'));
+      });
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!isHealthNoticeOpen()) return;
+    if (!e.target.isConnected) return;
+    if (e.target.closest('#dock-health-row') || e.target.closest('#dock-health-check-btn')) return;
+    closeHealthCheckNotice();
+  });
+  if (healthRow) {
+    healthRow.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, input, a')) return;
+      closeHealthCheckNotice();
+    });
+  }
+  if (healthRefreshBtn) {
+    healthRefreshBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      runHealthCheckFlow();
     });
   }
   if (healthBtn) {
     healthBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (healthBtn.disabled) return;
-      healthBtn.disabled = true;
-      healthBtn.classList.add('is-checking');
-      const note = document.getElementById('landing-parse-note');
-      if (note) {
-        note.classList.remove('tone-ok', 'tone-warn', 'tone-err');
-        note.classList.add('open', 'health-notice');
-        note.innerHTML = '<div class="health-notice-line" style="justify-content:center; color:var(--muted);">Проверяем подключения...</div>';
+      if (isHealthNoticeOpen()) {
+        closeHealthCheckNotice();
+        return;
       }
-      chrome.runtime.sendMessage({ action: 'runServicesHealthCheck' }, (resp) => {
-        healthBtn.disabled = false;
-        healthBtn.classList.remove('is-checking');
-        if (!note) return;
-        note.classList.remove('tone-ok', 'tone-warn', 'tone-err');
-        if (chrome.runtime.lastError || !resp || !resp.success || !Array.isArray(resp.results)) {
-          note.classList.remove('health-notice');
-          note.textContent = 'Ошибка проверки подключений — повторите попытку';
-          note.classList.add('open', 'tone-err');
-          return;
-        }
-        const activeItems = resp.results.filter((x) => x && x.status !== 'off');
-        if (!activeItems.length) {
-          note.classList.add('open', 'health-notice');
-          note.innerHTML = '<div class="health-notice-line st-warn" style="justify-content:center;">Нет активных подключений</div>';
-          return;
-        }
-        note.classList.add('open', 'health-notice');
-        note.innerHTML = activeItems.map((item) => {
-          const st = item.status === 'err' ? 'err' : (item.status === 'warn' ? 'warn' : 'ok');
-          const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
-          return `<div class="health-notice-line st-${st}"><span class="health-notice-name"><span>${icon}</span><span>${escLastHtml(item.name)}</span></span><span class="health-notice-detail">${escLastHtml(item.detail)}</span></div>`;
-        }).join('');
-        // Дополнительно проверяем доступность ссылок активных лендингов
-        chrome.runtime.sendMessage({ action: 'checkLandingLinks' }, (linkResp) => {
-          if (chrome.runtime.lastError || !linkResp || !linkResp.ok || !Array.isArray(linkResp.results) || !linkResp.results.length) return;
-          const extraHtml = linkResp.results.map((item) => {
-            const st = item.status === 'err' ? 'err' : (item.status === 'warn' ? 'warn' : 'ok');
-            const icon = st === 'ok' ? '✓' : (st === 'warn' ? '!' : '✕');
-            return `<div class="health-notice-line st-${st}"><span class="health-notice-name"><span>${icon}</span><span>Лендинг: ${escLastHtml(item.name)}</span></span><span class="health-notice-detail">${escLastHtml(item.detail)}</span></div>`;
-          }).join('');
-          note.insertAdjacentHTML('beforeend', extraHtml);
-        });
-      });
+      const hasFreshCache = lastHealthCheckAt > 0
+        && (Date.now() - lastHealthCheckAt) < HEALTH_CACHE_TTL_MS
+        && healthListEl
+        && healthListEl.children.length > 0;
+      if (hasFreshCache) {
+        closeAllLandingPopovers('health');
+        healthRow.classList.add('open');
+        healthBtn.classList.add('health-open');
+        return;
+      }
+      runHealthCheckFlow();
     });
   }
 
@@ -7266,11 +7481,20 @@ function syncHubResumeBanner() {
   const archiveBadgeEl = document.getElementById('archive-count-badge');
   const trashBadgeEl = document.getElementById('trash-count-badge');
   let activeDrawerMode = null;
+  const openDrawerGroupKeys = new Set();
 
   function syncHrDrawerBadges() {
-    chrome.storage.local.get(['archivedRules', 'trashedRules'], (res) => {
-      const aCnt = Array.isArray(res && res.archivedRules) ? res.archivedRules.length : 0;
-      const tCnt = Array.isArray(res && res.trashedRules) ? res.trashedRules.length : 0;
+    chrome.storage.local.get(['archivedRules', 'trashedRules', 'landingGroups'], (res) => {
+      const archNorm = normalizeAndCleanDrawerList(res && res.archivedRules, 'archive', res && res.landingGroups);
+      const trashNorm = normalizeAndCleanDrawerList(res && res.trashedRules, 'trash', res && res.landingGroups);
+      if (archNorm.changed || trashNorm.changed) {
+        const patch = {};
+        if (archNorm.changed) patch.archivedRules = archNorm.items;
+        if (trashNorm.changed) patch.trashedRules = trashNorm.items;
+        chrome.storage.local.set(patch);
+      }
+      const aCnt = archNorm.items.length;
+      const tCnt = trashNorm.items.length;
       if (dockArchiveBtn) {
         dockArchiveBtn.classList.toggle('is-empty', aCnt === 0);
         dockArchiveBtn.classList.toggle('has-items', aCnt > 0);
@@ -7293,10 +7517,17 @@ function syncHubResumeBanner() {
   syncHrDrawerBadges();
 
   function closeHrDrawer() {
-    if (drawerEl) drawerEl.classList.remove('open');
-    if (dockArchiveBtn) dockArchiveBtn.classList.remove('services-on');
-    if (dockTrashBtn) dockTrashBtn.classList.remove('services-on');
+    if (armedConfirmBtn && drawerEl && drawerEl.contains(armedConfirmBtn)) {
+      disarmConfirmBtn(armedConfirmBtn);
+    }
+    if (drawerEl) {
+      drawerEl.classList.remove('open');
+      delete drawerEl.dataset.mode;
+    }
+    if (dockArchiveBtn) dockArchiveBtn.classList.remove('drawer-open');
+    if (dockTrashBtn) dockTrashBtn.classList.remove('drawer-open');
     activeDrawerMode = null;
+    openDrawerGroupKeys.clear();
   }
   window.__closeHrDrawer = closeHrDrawer;
 
@@ -7315,51 +7546,35 @@ function syncHubResumeBanner() {
     }
   });
 
-  function pluralFiltersRu(n) {
-    const abs = Math.abs(Number(n) || 0);
-    const mod100 = abs % 100;
-    const mod10 = abs % 10;
-    if (mod100 >= 11 && mod100 <= 19) return `${abs} фильтров`;
-    if (mod10 === 1) return `${abs} фильтр`;
-    if (mod10 >= 2 && mod10 <= 4) return `${abs} фильтра`;
-    return `${abs} фильтров`;
+  function shortHostLabel(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      return u.hostname.replace(/^www\./i, '');
+    } catch (_) {
+      return String(rawUrl || '').slice(0, 28);
+    }
+  }
+
+  function buildExpandableChipsHtml(items, limit, secTitle) {
+    if (!items.length) return '';
+    const vis = items.slice(0, limit);
+    const hidden = items.slice(limit);
+    const visHtml = vis.map((t) => `<span class="hr-drawer-tag">${escLastHtml(t)}</span>`).join('');
+    const hiddenHtml = hidden.length
+      ? `<span class="hr-drawer-tags-extra" hidden>${hidden.map((t) => `<span class="hr-drawer-tag">${escLastHtml(t)}</span>`).join('')}</span><button type="button" class="hr-drawer-more-chip" data-more-count="${hidden.length}">+${hidden.length} ещё</button>`
+      : '';
+    return `<div class="hr-drawer-sec">
+      <div class="hr-drawer-sec-head"><span>${escLastHtml(secTitle)}</span><span class="hr-drawer-sec-cnt">${items.length}</span></div>
+      <div class="hr-drawer-tags">${visHtml}${hiddenHtml}</div>
+    </div>`;
   }
 
   function formatRulePreview(item, mode) {
     const roleMap = { cart: 'Сборщик', car: 'Водитель', bike: 'Вело', walker: 'Пеший' };
     const genderMap = { male: 'М', female: 'Ж' };
     const fromArchNote = (mode === 'trash' && item && item.fromArchive)
-      ? `<div class="hr-drawer-origin-note">${item.kind === 'group' ? 'Удалена' : 'Удалён'} из Архива — при нажатии «Вернуть» переместится обратно в Архив.</div>`
+      ? `<div class="hr-drawer-origin-note">Удалён из Архива — при возврате переместится обратно в Архив.</div>`
       : '';
-
-    if (item && item.kind === 'group') {
-      const gRules = Array.isArray(item.rules) ? item.rules : [];
-      const dateVal = mode === 'trash' ? item.deletedAt : item.archivedAt;
-      const dateLabel = mode === 'trash' ? 'Удалена' : 'В архиве с';
-      const distText = item.distributionMode === 'balanced' ? 'Равномерно' : 'По порядку';
-      const rulesHtml = gRules.length
-        ? `<div class="hr-drawer-group-rules">${gRules.map((r) => {
-            const rSets = (Array.isArray(r && r.sets) && r.sets.length) ? r.sets : [{ roles: (r && r.roles) || [], cities: (r && r.cities) || [] }];
-            const rRoles = [];
-            const rCities = [];
-            rSets.forEach((s) => {
-              (Array.isArray(s && s.roles) ? s.roles : []).forEach((x) => { if (!rRoles.includes(x)) rRoles.push(x); });
-              (Array.isArray(s && s.cities) ? s.cities : []).forEach((x) => { if (x && !rCities.includes(x)) rCities.push(x); });
-            });
-            const metaParts = [];
-            if (rRoles.length) metaParts.push(rRoles.map(k => roleMap[k] || k).join(', '));
-            if (rCities.length) metaParts.push(`${rCities.length} гор.`);
-            return `<div class="hr-drawer-group-rule-item"><span class="hr-drawer-dot" style="background:${escLastHtml((r && r.color) || '#64748b')}"></span><span class="hr-drawer-group-rule-name">${escLastHtml((r && r.name) || 'Без названия')}</span><span class="hr-drawer-group-rule-meta">${escLastHtml(metaParts.join(' · '))}</span></div>`;
-          }).join('')}</div>`
-        : '<div>В группе не было фильтров</div>';
-      return [
-        fromArchNote,
-        dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
-        `<div><span class="hr-drawer-row-label">Распределение:</span> ${distText}</div>`,
-        `<div><span class="hr-drawer-row-label">Состав (${pluralFiltersRu(gRules.length)}):</span></div>`,
-        rulesHtml
-      ].filter(Boolean).join('');
-    }
 
     const rule = item || {};
     const sets = (Array.isArray(rule.sets) && rule.sets.length)
@@ -7376,18 +7591,330 @@ function syncHubResumeBanner() {
       (Array.isArray(s && s.texts) ? s.texts : []).forEach((x) => { if (x && !texts.includes(x)) texts.push(x); });
     });
     const dateVal = mode === 'trash' ? rule.deletedAt : rule.archivedAt;
-    const dateLabel = mode === 'trash' ? 'Удалён' : 'В архиве с';
-    const displayLink = rule.landingLink || rule.link || '';
+    const dateLabel = mode === 'trash' ? 'Удалён' : 'Архив';
+    const displayLink = String(rule.landingLink || rule.link || '').trim();
+
+    const metaChips = [];
+    if (dateVal) metaChips.push(`<span class="hr-drawer-meta-chip">${dateLabel} · ${escLastHtml(dateVal)}</span>`);
+    if (roles.length) metaChips.push(`<span class="hr-drawer-meta-chip is-accent">${escLastHtml(roles.map(r => roleMap[r] || r).join(', '))}</span>`);
+    if (genders.length) metaChips.push(`<span class="hr-drawer-meta-chip">${escLastHtml(genders.map(g => genderMap[g] || g).join(' / '))}</span>`);
+    if (displayLink) {
+      const safeHref = /^https?:\/\//i.test(displayLink) ? displayLink : '';
+      const hostTxt = shortHostLabel(displayLink);
+      if (safeHref) {
+        metaChips.push(`<a class="hr-drawer-link-chip" href="${escLastHtml(safeHref)}" target="_blank" rel="noopener" title="${escLastHtml(displayLink)}">${escLastHtml(hostTxt)} ↗</a>`);
+      } else {
+        metaChips.push(`<span class="hr-drawer-meta-chip" title="${escLastHtml(displayLink)}">${escLastHtml(hostTxt)}</span>`);
+      }
+    }
+
     const bodyHtml = [
       fromArchNote,
-      dateVal ? `<div><span class="hr-drawer-row-label">${dateLabel}:</span> ${escLastHtml(dateVal)}</div>` : '',
-      displayLink ? `<div><span class="hr-drawer-row-label">Ссылка:</span> ${escLastHtml(displayLink)}</div>` : '',
-      roles.length ? `<div><span class="hr-drawer-row-label">Роли:</span> ${escLastHtml(roles.map(r => roleMap[r] || r).join(', '))}</div>` : '',
-      genders.length ? `<div><span class="hr-drawer-row-label">Пол:</span> ${escLastHtml(genders.map(g => genderMap[g] || g).join(', '))}</div>` : '',
-      texts.length ? `<div><span class="hr-drawer-row-label">Этап:</span> ${escLastHtml(texts.join(', '))}</div>` : '',
-      cities.length ? `<div><span class="hr-drawer-row-label">Города (${cities.length}):</span></div><div class="hr-drawer-cities">${escLastHtml(cities.join('\n'))}</div>` : ''
+      metaChips.length ? `<div class="hr-drawer-meta-bar">${metaChips.join('')}</div>` : '',
+      buildExpandableChipsHtml(texts, 4, 'Этапы'),
+      buildExpandableChipsHtml(cities, 12, 'Города')
     ].filter(Boolean).join('');
-    return bodyHtml || '<div>Пустой фильтр</div>';
+    return bodyHtml || '<div class="hr-drawer-empty-note">Пустой фильтр</div>';
+  }
+
+  function restoreDrawerItems(subset, mode, isGroupAction) {
+    const listToRestore = (Array.isArray(subset) ? subset : []).filter(Boolean);
+    if (!listToRestore.length) return;
+    if (document.documentElement.classList.contains('run-locked')) return;
+    if (mode === 'trash') {
+      listToRestore.forEach((it) => cancelPendingUndoDelete(it.id));
+    }
+    const storageKey = mode === 'trash' ? 'trashedRules' : 'archivedRules';
+    const removeIds = new Set(listToRestore.map(it => it.id));
+
+    if (mode === 'trash') {
+      const toArchive = listToRestore.filter(it => !!it.fromArchive);
+      const toMain = listToRestore.filter(it => !it.fromArchive);
+      if (toArchive.length && !toMain.length) {
+        chrome.storage.local.get(['trashedRules', 'archivedRules', 'landingGroups'], (st) => {
+          const trashNorm = normalizeAndCleanDrawerList(st.trashedRules, 'trash', st.landingGroups);
+          const archNorm = normalizeAndCleanDrawerList(st.archivedRules, 'archive', st.landingGroups);
+          const nextTrash = trashNorm.items.filter(x => x && !removeIds.has(x.id));
+          const nowTs = Date.now();
+          const backItems = toArchive.map((it) => {
+            const copy = Object.assign({}, it);
+            delete copy.deletedAt;
+            delete copy.deletedAtTs;
+            delete copy.fromArchive;
+            if (!copy.archivedAt) copy.archivedAt = formatDrawerDateShort(nowTs);
+            if (!copy.archivedAtTs) copy.archivedAtTs = nowTs;
+            return copy;
+          });
+          const backIds = new Set(backItems.map(x => x.id));
+          const nextArch = backItems.concat(archNorm.items.filter(x => x && !backIds.has(x.id)));
+          chrome.storage.local.set({ trashedRules: nextTrash, archivedRules: nextArch }, () => {
+            syncHrDrawerBadges();
+            renderDrawer('trash');
+          });
+        });
+        return;
+      }
+      if (toArchive.length && toMain.length) {
+        // Mixed group in Trash: return archived ones to Archive and non-archived ones to main list
+        chrome.storage.local.get(['trashedRules', 'archivedRules', 'highlightRules', 'landingGroups'], (st) => {
+          const trashNorm = normalizeAndCleanDrawerList(st.trashedRules, 'trash', st.landingGroups);
+          const archNorm = normalizeAndCleanDrawerList(st.archivedRules, 'archive', st.landingGroups);
+          const mainGroups = Array.isArray(st.landingGroups) ? st.landingGroups.slice() : [];
+          const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
+          const nowTs = Date.now();
+          const backToArch = toArchive.map((it) => {
+            const copy = Object.assign({}, it);
+            delete copy.deletedAt;
+            delete copy.deletedAtTs;
+            delete copy.fromArchive;
+            if (!copy.archivedAt) copy.archivedAt = formatDrawerDateShort(nowTs);
+            if (!copy.archivedAtTs) copy.archivedAtTs = nowTs;
+            return copy;
+          });
+          const backIds = new Set(backToArch.map(x => x.id));
+          const nextArch = backToArch.concat(archNorm.items.filter(x => x && !backIds.has(x.id)));
+          const nextTrash = trashNorm.items.filter(x => x && !removeIds.has(x.id));
+          applyRestoreToMain(toMain, mainRules, mainGroups, isGroupAction);
+          chrome.storage.local.set({ trashedRules: nextTrash, archivedRules: nextArch, highlightRules: mainRules, landingGroups: mainGroups }, () => {
+            syncHrDrawerBadges();
+            closeHrDrawer();
+            document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+            restoreOptions();
+          });
+        });
+        return;
+      }
+    }
+
+    chrome.storage.local.get(['highlightRules', 'landingGroups', storageKey], (st) => {
+      const norm = normalizeAndCleanDrawerList(st[storageKey], mode, st.landingGroups);
+      const nextList = norm.items.filter(x => x && !removeIds.has(x.id));
+      const mainGroups = Array.isArray(st.landingGroups) ? st.landingGroups.slice() : [];
+      const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
+      applyRestoreToMain(listToRestore, mainRules, mainGroups, isGroupAction);
+      const payload = { highlightRules: mainRules, landingGroups: mainGroups };
+      payload[storageKey] = nextList;
+      chrome.storage.local.set(payload, () => {
+        syncHrDrawerBadges();
+        closeHrDrawer();
+        document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
+        restoreOptions();
+      });
+    });
+  }
+
+  function applyRestoreToMain(items, mainRules, mainGroups, isGroupAction) {
+    let lastGroupId = '';
+    let lastRuleId = '';
+    items.forEach((item) => {
+      if (!item) return;
+      const cleanRule = Object.assign({}, item);
+      const gName = String(item.groupName || '').trim();
+      const gIdRaw = (item.groupId && item.groupId !== SINK_GROUP_ID) ? String(item.groupId) : '';
+      const gColor = item.groupColor || '';
+      const gDist = item.groupDistMode === 'balanced' ? 'balanced' : 'order';
+
+      if (gName || gIdRaw) {
+        let existingGroup = gIdRaw ? mainGroups.find(g => g && g.id === gIdRaw && g.id !== SINK_GROUP_ID) : null;
+        if (!existingGroup && gName) {
+          const nameLow = gName.toLowerCase();
+          existingGroup = mainGroups.find(g => g && g.id !== SINK_GROUP_ID && String(g.name || '').trim().toLowerCase() === nameLow);
+        }
+        let targetGroupId = '';
+        if (existingGroup) {
+          targetGroupId = existingGroup.id;
+        } else {
+          targetGroupId = gIdRaw || newItemId();
+          if (mainGroups.some(g => g && g.id === targetGroupId)) targetGroupId = newItemId();
+          const gObj = { id: targetGroupId, name: gName || 'Группа' };
+          if (gDist === 'balanced') gObj.distributionMode = 'balanced';
+          if (gColor) gObj.color = gColor;
+          const sinkIdx = mainGroups.findIndex(g => g && g.id === SINK_GROUP_ID);
+          if (sinkIdx >= 0) mainGroups.splice(sinkIdx, 0, gObj);
+          else mainGroups.push(gObj);
+        }
+        cleanRule.groupId = targetGroupId;
+        lastGroupId = targetGroupId;
+      } else {
+        delete cleanRule.groupId;
+      }
+
+      delete cleanRule.kind;
+      delete cleanRule.groupName;
+      delete cleanRule.groupColor;
+      delete cleanRule.groupDistMode;
+      delete cleanRule.deletedAt;
+      delete cleanRule.deletedAtTs;
+      delete cleanRule.archivedAt;
+      delete cleanRule.archivedAtTs;
+      delete cleanRule.fromArchive;
+      delete cleanRule.collapsed;
+      if (!cleanRule.id || mainRules.some(mr => mr && mr.id === cleanRule.id)) {
+        cleanRule.id = newItemId();
+      }
+      mainRules.push(cleanRule);
+      lastRuleId = cleanRule.id;
+    });
+
+    if (isGroupAction && lastGroupId) {
+      window.__hrPendingRestoreGroupId = lastGroupId;
+    } else if (lastRuleId) {
+      window.__hrPendingRestoreFocusId = lastRuleId;
+    } else if (lastGroupId) {
+      window.__hrPendingRestoreGroupId = lastGroupId;
+    }
+  }
+
+  function deleteDrawerItems(subset, mode) {
+    const listToDelete = (Array.isArray(subset) ? subset : []).filter(Boolean);
+    if (!listToDelete.length) return;
+    if (document.documentElement.classList.contains('run-locked')) return;
+    playNotificationSound('ui-reset');
+    const delIds = new Set(listToDelete.map(it => it.id));
+
+    if (mode === 'archive') {
+      chrome.storage.local.get(['archivedRules', 'trashedRules', 'landingGroups'], (st) => {
+        const archNorm = normalizeAndCleanDrawerList(st.archivedRules, 'archive', st.landingGroups);
+        const trashNorm = normalizeAndCleanDrawerList(st.trashedRules, 'trash', st.landingGroups);
+        const nextArch = archNorm.items.filter(x => x && !delIds.has(x.id));
+        const nowTs = Date.now();
+        const delStr = formatDrawerDateShort(nowTs);
+        const movedCopies = listToDelete.map((it) => Object.assign({}, it, {
+          fromArchive: true,
+          deletedAt: delStr,
+          deletedAtTs: nowTs
+        }));
+        const nextTrash = movedCopies.concat(trashNorm.items.filter(x => x && !delIds.has(x.id)));
+        chrome.storage.local.set({ archivedRules: nextArch, trashedRules: nextTrash }, () => {
+          syncHrDrawerBadges();
+          renderDrawer('archive');
+        });
+      });
+    } else {
+      listToDelete.forEach((it) => cancelPendingUndoDelete(it.id));
+      chrome.storage.local.get(['trashedRules', 'landingGroups'], (st) => {
+        const trashNorm = normalizeAndCleanDrawerList(st.trashedRules, 'trash', st.landingGroups);
+        const nextTrash = trashNorm.items.filter(x => x && !delIds.has(x.id));
+        chrome.storage.local.set({ trashedRules: nextTrash }, () => {
+          syncHrDrawerBadges();
+          renderDrawer('trash');
+        });
+      });
+    }
+  }
+
+  const DRAWER_RESTORE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>';
+  const DRAWER_TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+  const DRAWER_CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+
+  function buildDrawerRuleCard(item, mode, inGroup, showOriginPill) {
+    const isFromArchive = mode === 'trash' && !!item.fromArchive;
+    const card = document.createElement('div');
+    card.className = 'hr-drawer-card' + (inGroup ? ' is-in-group' : '');
+
+    const head = document.createElement('div');
+    head.className = 'hr-drawer-card-head';
+    const dateVal = mode === 'trash' ? item.deletedAt : item.archivedAt;
+    if (dateVal) head.title = (mode === 'trash' ? 'Удалён · ' : 'Архив · ') + dateVal;
+
+    const chevron = document.createElement('span');
+    chevron.className = 'hr-drawer-chevron';
+    chevron.innerHTML = DRAWER_CHEVRON_SVG;
+
+    const dot = document.createElement('span');
+    dot.className = 'hr-drawer-dot';
+    dot.style.background = item.color || '#64748b';
+
+    const name = document.createElement('span');
+    name.className = 'hr-drawer-name';
+    name.textContent = item.name || 'Без названия';
+
+    head.append(chevron, dot, name);
+
+    if (isFromArchive && showOriginPill) {
+      const originPill = document.createElement('span');
+      originPill.className = 'hr-drawer-pill is-from-archive';
+      originPill.title = 'Удалён из Архива — при нажатии «Вернуть» переместится обратно в Архив';
+      originPill.textContent = 'Из архива';
+      head.appendChild(originPill);
+    }
+
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'hr-drawer-card-actions';
+
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'hr-drawer-restore-btn';
+    const restoreTitle = isFromArchive ? 'Вернуть в Архив' : 'Вернуть в список';
+    restoreBtn.title = restoreTitle;
+    restoreBtn.setAttribute('aria-label', restoreTitle);
+    restoreBtn.innerHTML = DRAWER_RESTORE_SVG;
+    restoreBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      restoreDrawerItems([item], mode, false);
+    });
+    actionsWrap.appendChild(restoreBtn);
+
+    const delItemBtn = document.createElement('button');
+    delItemBtn.type = 'button';
+    delItemBtn.className = 'hr-drawer-del-btn';
+    const delTitle = mode === 'trash' ? 'Удалить навсегда' : 'Удалить в Корзину';
+    delItemBtn.title = delTitle;
+    delItemBtn.setAttribute('aria-label', delTitle);
+    delItemBtn.innerHTML = DRAWER_TRASH_SVG;
+    delItemBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
+      triggerTwoClickConfirm(delItemBtn, () => {
+        deleteDrawerItems([item], mode);
+      }, { confirmTitle: mode === 'trash' ? 'Нажмите ещё раз, чтобы удалить навсегда' : 'Нажмите ещё раз, чтобы удалить в Корзину' });
+    });
+    actionsWrap.appendChild(delItemBtn);
+    head.appendChild(actionsWrap);
+
+    const body = document.createElement('div');
+    body.className = 'hr-drawer-card-body';
+    body.hidden = true;
+    body.innerHTML = formatRulePreview(item, mode);
+    body.querySelectorAll('.hr-drawer-more-chip').forEach((moreChip) => {
+      moreChip.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const extra = moreChip.previousElementSibling;
+        if (!extra || !extra.classList.contains('hr-drawer-tags-extra')) return;
+        const willShow = Boolean(extra.hidden);
+        extra.hidden = !willShow;
+        const cnt = moreChip.getAttribute('data-more-count') || '';
+        moreChip.textContent = willShow ? 'Свернуть' : `+${cnt} ещё`;
+      });
+    });
+
+    head.addEventListener('click', (ev) => {
+      if (ev.target.closest('.hr-drawer-card-actions')) return;
+      const willOpen = Boolean(body.hidden);
+      const scope = card.parentElement || drawerListEl;
+      scope.querySelectorAll(':scope > .hr-drawer-card').forEach((c) => {
+        c.classList.remove('is-open');
+        const b = c.querySelector('.hr-drawer-card-body');
+        if (b) b.hidden = true;
+      });
+      body.hidden = !willOpen;
+      card.classList.toggle('is-open', willOpen);
+      if (willOpen) {
+        setTimeout(() => {
+          if (!drawerListEl) return;
+          const cRect = card.getBoundingClientRect();
+          const pRect = drawerListEl.getBoundingClientRect();
+          if (cRect.bottom > pRect.bottom - 8) {
+            drawerListEl.scrollBy({ top: cRect.bottom - pRect.bottom + 12, behavior: 'smooth' });
+          } else if (cRect.top < pRect.top + 8) {
+            drawerListEl.scrollBy({ top: cRect.top - (pRect.top + 8), behavior: 'smooth' });
+          }
+        }, 30);
+      }
+    });
+
+    card.append(head, body);
+    return card;
   }
 
   function renderDrawer(mode) {
@@ -7395,13 +7922,20 @@ function syncHubResumeBanner() {
     closeAllLandingPopovers('drawer');
     activeDrawerMode = mode;
     const storageKey = mode === 'trash' ? 'trashedRules' : 'archivedRules';
+    drawerEl.dataset.mode = mode;
     drawerTitleEl.textContent = mode === 'trash' ? 'КОРЗИНА ФИЛЬТРОВ' : 'АРХИВ ФИЛЬТРОВ';
-    if (dockArchiveBtn) dockArchiveBtn.classList.toggle('services-on', mode === 'archive');
-    if (dockTrashBtn) dockTrashBtn.classList.toggle('services-on', mode === 'trash');
+    if (dockArchiveBtn) dockArchiveBtn.classList.toggle('drawer-open', mode === 'archive');
+    if (dockTrashBtn) dockTrashBtn.classList.toggle('drawer-open', mode === 'trash');
     if (drawerClearBtn) drawerClearBtn.hidden = mode !== 'trash';
 
-    chrome.storage.local.get([storageKey], (res) => {
-      const items = Array.isArray(res && res[storageKey]) ? res[storageKey] : [];
+    chrome.storage.local.get([storageKey, 'landingGroups'], (res) => {
+      const norm = normalizeAndCleanDrawerList(res && res[storageKey], mode, res && res.landingGroups);
+      if (norm.changed) {
+        const patch = {};
+        patch[storageKey] = norm.items;
+        chrome.storage.local.set(patch, () => syncHrDrawerBadges());
+      }
+      const items = norm.items;
       if (drawerClearBtn && mode === 'trash') drawerClearBtn.hidden = items.length === 0;
       drawerListEl.innerHTML = '';
       if (!items.length) {
@@ -7410,48 +7944,78 @@ function syncHubResumeBanner() {
         return;
       }
 
-      items.forEach((item) => {
-        if (!item) return;
-        const isGroup = item.kind === 'group';
-        const isFromArchive = mode === 'trash' && !!item.fromArchive;
-        const card = document.createElement('div');
-        card.className = 'hr-drawer-card';
+      // Группируем фильтры в единые папки (автосклейка по groupId или названию группы)
+      const buckets = [];
+      const bucketByKey = new Map();
+      const ungrouped = [];
+
+      items.forEach((it) => {
+        if (!it) return;
+        const gName = String(it.groupName || '').trim();
+        const gId = (it.groupId && it.groupId !== SINK_GROUP_ID) ? String(it.groupId) : '';
+        if (!gName && !gId) {
+          ungrouped.push(it);
+          return;
+        }
+        let b = gId ? bucketByKey.get('id:' + gId) : null;
+        if (!b && gName) b = bucketByKey.get('nm:' + gName.toLowerCase());
+        if (!b) {
+          const bKey = gId ? ('id:' + gId) : ('nm:' + gName.toLowerCase());
+          b = {
+            key: bKey,
+            groupId: gId,
+            groupName: gName || 'Группа',
+            groupColor: it.groupColor || '',
+            groupDistMode: it.groupDistMode === 'balanced' ? 'balanced' : 'order',
+            items: []
+          };
+          buckets.push(b);
+          if (gId) bucketByKey.set('id:' + gId, b);
+          if (gName) bucketByKey.set('nm:' + gName.toLowerCase(), b);
+        } else {
+          if (!b.groupColor && it.groupColor) b.groupColor = it.groupColor;
+          if (!b.groupId && gId) {
+            b.groupId = gId;
+            bucketByKey.set('id:' + gId, b);
+          }
+          if (gName) bucketByKey.set('nm:' + gName.toLowerCase(), b);
+        }
+        b.items.push(it);
+      });
+
+      buckets.forEach((bucket) => {
+        const isOpen = openDrawerGroupKeys.has(bucket.key);
+        const allFromArch = mode === 'trash' && bucket.items.every(x => !!x.fromArchive);
+        const mixedFromArch = mode === 'trash' && !allFromArch && bucket.items.some(x => !!x.fromArchive);
+
+        const box = document.createElement('div');
+        box.className = 'hr-drawer-group-box' + (isOpen ? ' is-open' : '');
+        applyGroupColorToDrawerEl(box, bucket.groupColor);
 
         const head = document.createElement('div');
-        head.className = 'hr-drawer-card-head';
+        head.className = 'hr-drawer-group-head';
+        const latestDate = bucket.items.map(x => (mode === 'trash' ? x.deletedAt : x.archivedAt)).find(Boolean) || '';
+        const distTitle = bucket.groupDistMode === 'balanced' ? 'Равномерно' : 'По порядку';
+        head.title = `${distTitle}${latestDate ? ' · ' + (mode === 'trash' ? 'Удалено ' : 'Архив ') + latestDate : ''}`;
 
-        const chevron = document.createElement('span');
-        chevron.className = 'hr-drawer-chevron';
-        chevron.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+        const folderIcon = document.createElement('span');
+        folderIcon.className = 'hr-drawer-folder-toggle';
+        folderIcon.innerHTML = GROUP_CHEVRON;
 
-        let leadIcon;
-        if (isGroup) {
-          leadIcon = document.createElement('span');
-          leadIcon.className = 'hr-drawer-folder-icon';
-          leadIcon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
-        } else {
-          leadIcon = document.createElement('span');
-          leadIcon.className = 'hr-drawer-dot';
-          leadIcon.style.background = item.color || '#64748b';
-        }
+        const nameEl = document.createElement('span');
+        nameEl.className = 'hr-drawer-group-name';
+        nameEl.textContent = bucket.groupName;
 
-        const name = document.createElement('span');
-        name.className = 'hr-drawer-name';
-        name.textContent = item.name || (isGroup ? 'Группа' : 'Без названия');
+        const cntPill = document.createElement('span');
+        cntPill.className = 'hr-drawer-pill';
+        cntPill.textContent = String(bucket.items.length);
 
-        head.append(chevron, leadIcon, name);
+        head.append(folderIcon, nameEl, cntPill);
 
-        if (isGroup) {
-          const cntPill = document.createElement('span');
-          cntPill.className = 'hr-drawer-pill';
-          cntPill.textContent = pluralFiltersRu(Array.isArray(item.rules) ? item.rules.length : 0);
-          head.appendChild(cntPill);
-        }
-
-        if (isFromArchive) {
+        if (allFromArch) {
           const originPill = document.createElement('span');
           originPill.className = 'hr-drawer-pill is-from-archive';
-          originPill.title = 'Удалён из Архива — при нажатии «Вернуть» переместится обратно в Архив';
+          originPill.title = 'Удалена из Архива — при возврате переместится обратно в Архив';
           originPill.textContent = 'Из архива';
           head.appendChild(originPill);
         }
@@ -7459,179 +8023,68 @@ function syncHubResumeBanner() {
         const actionsWrap = document.createElement('div');
         actionsWrap.className = 'hr-drawer-card-actions';
 
-        const restoreBtn = document.createElement('button');
-        restoreBtn.type = 'button';
-        restoreBtn.className = 'hr-drawer-restore-btn';
-        restoreBtn.textContent = 'Вернуть';
-        if (isFromArchive) {
-          restoreBtn.title = 'Вернуть обратно в Архив';
-        }
-        actionsWrap.appendChild(restoreBtn);
+        const restoreGrpBtn = document.createElement('button');
+        restoreGrpBtn.type = 'button';
+        restoreGrpBtn.className = 'hr-drawer-restore-btn';
+        const rTitle = allFromArch ? 'Вернуть группу в Архив' : 'Вернуть всю группу';
+        restoreGrpBtn.title = rTitle;
+        restoreGrpBtn.setAttribute('aria-label', rTitle);
+        restoreGrpBtn.innerHTML = DRAWER_RESTORE_SVG;
+        restoreGrpBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          restoreDrawerItems(bucket.items, mode, true);
+        });
+        actionsWrap.appendChild(restoreGrpBtn);
 
-        let delFromArchBtn = null;
-        if (mode === 'archive') {
-          delFromArchBtn = document.createElement('button');
-          delFromArchBtn.type = 'button';
-          delFromArchBtn.className = 'hr-drawer-del-btn';
-          delFromArchBtn.title = 'Удалить в Корзину';
-          delFromArchBtn.setAttribute('aria-label', 'Удалить в Корзину');
-          delFromArchBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-          delFromArchBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            chrome.storage.local.get(['archivedRules', 'trashedRules'], (st) => {
-              const archList = Array.isArray(st.archivedRules) ? st.archivedRules : [];
-              const trashList = Array.isArray(st.trashedRules) ? st.trashedRules : [];
-              const nextArch = archList.filter(x => x && x.id !== item.id);
-              const now = new Date();
-              const pad = n => String(n).padStart(2, '0');
-              const trashedCopy = Object.assign({}, item, {
-                fromArchive: true,
-                deletedAt: `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
-              });
-              const nextTrash = [trashedCopy].concat(trashList.filter(x => x && x.id !== item.id)).slice(0, 10);
-              chrome.storage.local.set({ archivedRules: nextArch, trashedRules: nextTrash }, () => {
-                syncHrDrawerBadges();
-                renderDrawer('archive');
-              });
-            });
-          });
-          actionsWrap.appendChild(delFromArchBtn);
-        }
-
+        const delGrpBtn = document.createElement('button');
+        delGrpBtn.type = 'button';
+        delGrpBtn.className = 'hr-drawer-del-btn';
+        const dTitle = mode === 'trash' ? 'Удалить группу навсегда' : 'Удалить группу в Корзину';
+        delGrpBtn.title = dTitle;
+        delGrpBtn.setAttribute('aria-label', dTitle);
+        delGrpBtn.innerHTML = DRAWER_TRASH_SVG;
+        delGrpBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (document.documentElement.classList.contains('run-locked')) return;
+          triggerTwoClickConfirm(delGrpBtn, () => {
+            deleteDrawerItems(bucket.items, mode);
+          }, { confirmTitle: mode === 'trash' ? 'Нажмите ещё раз, чтобы удалить группу навсегда' : 'Нажмите ещё раз, чтобы удалить группу в Корзину' });
+        });
+        actionsWrap.appendChild(delGrpBtn);
         head.appendChild(actionsWrap);
 
-        const body = document.createElement('div');
-        body.className = 'hr-drawer-card-body';
-        body.hidden = true;
-        body.innerHTML = formatRulePreview(item, mode);
+        const bodyWrap = document.createElement('div');
+        bodyWrap.className = 'hr-drawer-group-items';
+        bodyWrap.hidden = !isOpen;
+        bucket.items.forEach((it) => {
+          bodyWrap.appendChild(buildDrawerRuleCard(it, mode, true, mixedFromArch));
+        });
 
         head.addEventListener('click', (ev) => {
           if (ev.target.closest('.hr-drawer-card-actions')) return;
-          const willOpen = Boolean(body.hidden);
-          drawerListEl.querySelectorAll('.hr-drawer-card').forEach((c) => {
-            c.classList.remove('is-open');
-            const b = c.querySelector('.hr-drawer-card-body');
-            if (b) b.hidden = true;
-          });
-          body.hidden = !willOpen;
-          card.classList.toggle('is-open', willOpen);
-          if (willOpen) {
-            setTimeout(() => {
-              const popCard = drawerEl && drawerEl.querySelector('.popover-card');
-              if (!popCard) return;
-              const cRect = card.getBoundingClientRect();
-              const pRect = popCard.getBoundingClientRect();
-              if (cRect.bottom > pRect.bottom - 8) {
-                popCard.scrollBy({ top: cRect.bottom - pRect.bottom + 12, behavior: 'smooth' });
-              } else if (cRect.top < pRect.top + 38) {
-                popCard.scrollBy({ top: cRect.top - (pRect.top + 38), behavior: 'smooth' });
-              }
-            }, 30);
-          }
+          const willOpen = Boolean(bodyWrap.hidden);
+          bodyWrap.hidden = !willOpen;
+          box.classList.toggle('is-open', willOpen);
+          if (willOpen) openDrawerGroupKeys.add(bucket.key);
+          else openDrawerGroupKeys.delete(bucket.key);
         });
 
-        restoreBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          if (mode === 'trash') cancelPendingUndoDelete();
-
-          // 1. Элемент удалён из Архива -> возвращаем обратно в Архив
-          if (isFromArchive) {
-            chrome.storage.local.get(['trashedRules', 'archivedRules'], (st) => {
-              const trashList = Array.isArray(st.trashedRules) ? st.trashedRules : [];
-              const archList = Array.isArray(st.archivedRules) ? st.archivedRules : [];
-              const nextTrash = trashList.filter(x => x && x.id !== item.id);
-              const backItem = Object.assign({}, item);
-              delete backItem.deletedAt;
-              delete backItem.fromArchive;
-              if (!backItem.archivedAt) {
-                const now = new Date();
-                const pad = n => String(n).padStart(2, '0');
-                backItem.archivedAt = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-              }
-              const nextArch = [backItem].concat(archList.filter(x => x && x.id !== backItem.id));
-              chrome.storage.local.set({ trashedRules: nextTrash, archivedRules: nextArch }, () => {
-                syncHrDrawerBadges();
-                renderDrawer('trash');
-              });
-            });
-            return;
-          }
-
-          // 2. Возврат целой группы в основной список
-          if (isGroup) {
-            chrome.storage.local.get(['highlightRules', 'landingGroups', storageKey], (st) => {
-              const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
-              const nextList = list.filter(x => x && x.id !== item.id);
-              const mainGroups = Array.isArray(st.landingGroups) ? st.landingGroups.slice() : [];
-              const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
-
-              let targetGroupId = item.groupId || newItemId();
-              if (mainGroups.some(g => g && g.id === targetGroupId)) {
-                targetGroupId = newItemId();
-              }
-              const gObj = { id: targetGroupId, name: item.name || 'Группа' };
-              if (item.distributionMode === 'balanced') gObj.distributionMode = 'balanced';
-              const sinkIdx = mainGroups.findIndex(g => g && g.id === SINK_GROUP_ID);
-              if (sinkIdx >= 0) mainGroups.splice(sinkIdx, 0, gObj);
-              else mainGroups.push(gObj);
-
-              const gRules = Array.isArray(item.rules) ? item.rules : [];
-              gRules.forEach((r) => {
-                if (!r) return;
-                const cleanRule = Object.assign({}, r, { groupId: targetGroupId });
-                delete cleanRule.deletedAt;
-                delete cleanRule.archivedAt;
-                delete cleanRule.fromArchive;
-                delete cleanRule.collapsed;
-                if (!cleanRule.id || mainRules.some(mr => mr && mr.id === cleanRule.id)) {
-                  cleanRule.id = newItemId();
-                }
-                mainRules.push(cleanRule);
-              });
-
-              const payload = { highlightRules: mainRules, landingGroups: mainGroups };
-              payload[storageKey] = nextList;
-              window.__hrPendingRestoreGroupId = targetGroupId;
-              chrome.storage.local.set(payload, () => {
-                syncHrDrawerBadges();
-                closeHrDrawer();
-                document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
-                restoreOptions();
-              });
-            });
-            return;
-          }
-
-          // 3. Возврат одиночного фильтра в основной список
-          chrome.storage.local.get(['highlightRules', storageKey], (st) => {
-            const list = Array.isArray(st[storageKey]) ? st[storageKey] : [];
-            const nextList = list.filter(r => r && r.id !== item.id);
-            const cleanRule = Object.assign({}, item);
-            delete cleanRule.deletedAt;
-            delete cleanRule.archivedAt;
-            delete cleanRule.fromArchive;
-            delete cleanRule.collapsed;
-            const mainRules = Array.isArray(st.highlightRules) ? st.highlightRules.slice() : [];
-            if (!cleanRule.id || mainRules.some(r => r && r.id === cleanRule.id)) {
-              cleanRule.id = 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-            }
-            mainRules.push(cleanRule);
-            const payload = { highlightRules: mainRules };
-            payload[storageKey] = nextList;
-            window.__hrPendingRestoreFocusId = cleanRule.id;
-            chrome.storage.local.set(payload, () => {
-              syncHrDrawerBadges();
-              closeHrDrawer();
-              document.querySelectorAll('#rules-container .rule, #rules-container .group-caption').forEach(el => el.remove());
-              restoreOptions();
-            });
-          });
-        });
-
-        card.appendChild(head);
-        card.appendChild(body);
-        drawerListEl.appendChild(card);
+        box.append(head, bodyWrap);
+        drawerListEl.appendChild(box);
       });
+
+      if (ungrouped.length) {
+        if (buckets.length) {
+          const sepLabel = document.createElement('div');
+          sepLabel.className = 'hr-drawer-section-label';
+          sepLabel.textContent = 'Без группы';
+          drawerListEl.appendChild(sepLabel);
+        }
+        ungrouped.forEach((it) => {
+          drawerListEl.appendChild(buildDrawerRuleCard(it, mode, false, true));
+        });
+      }
+
       drawerEl.classList.add('open');
     });
   }
@@ -7639,6 +8092,7 @@ function syncHubResumeBanner() {
   if (dockArchiveBtn) {
     dockArchiveBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
       if (drawerEl && drawerEl.classList.contains('open') && activeDrawerMode === 'archive') {
         closeHrDrawer();
         return;
@@ -7649,6 +8103,7 @@ function syncHubResumeBanner() {
   if (dockTrashBtn) {
     dockTrashBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
       if (drawerEl && drawerEl.classList.contains('open') && activeDrawerMode === 'trash') {
         closeHrDrawer();
         return;
@@ -7660,24 +8115,17 @@ function syncHubResumeBanner() {
     drawerCloseBtn.addEventListener('click', closeHrDrawer);
   }
   if (drawerClearBtn) {
-    drawerClearBtn.addEventListener('click', () => {
-      showHrChoiceMenu(
-        'Очистить корзину?',
-        'Все удалённые фильтры будут стёрты без возможности возврата.',
-        [
-          {
-            label: 'Да, очистить корзину',
-            desc: 'Удалить все сохранённые в корзине фильтры.',
-            onSelect: () => {
-              cancelPendingUndoDelete();
-              chrome.storage.local.set({ trashedRules: [] }, () => {
-                syncHrDrawerBadges();
-                renderDrawer('trash');
-              });
-            }
-          }
-        ]
-      );
+    drawerClearBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (document.documentElement.classList.contains('run-locked')) return;
+      triggerTwoClickConfirm(drawerClearBtn, () => {
+        playNotificationSound('ui-reset');
+        cancelPendingUndoDelete();
+        chrome.storage.local.set({ trashedRules: [] }, () => {
+          syncHrDrawerBadges();
+          renderDrawer('trash');
+        });
+      }, { confirmTitle: 'Нажмите ещё раз, чтобы очистить всю Корзину' });
     });
   }
 })();

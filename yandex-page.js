@@ -15,18 +15,24 @@
 
     let pickerFn = null;
     let questionFn = null;
+    let fallbackQuestionFn = null;
     let n = el[key];
     for (let i = 0; i < 30 && n; i++) {
       const p = n.memoizedProps || n.pendingProps || {};
       if (typeof p.onUpdate === 'function') {
         const src = Function.prototype.toString.call(p.onUpdate);
         if (src.indexOf('YYYY-MM-DD') !== -1) pickerFn = p.onUpdate;
-        if (src.indexOf('clearAll') === -1 && (p.min || p.max || src.indexOf('xV') !== -1 || src.indexOf('onChange') !== -1)) {
-          questionFn = p.onUpdate;
+        if (src.indexOf('clearAll') === -1 && src.indexOf('YYYY-MM-DD') === -1) {
+          if (p.min || p.max || p.format || p.placeholder || p.name || p.id || typeof p.value === 'string' || src.indexOf('onChange') !== -1) {
+            questionFn = p.onUpdate;
+          } else if (!fallbackQuestionFn) {
+            fallbackQuestionFn = p.onUpdate;
+          }
         }
       }
       n = n.return;
     }
+    if (!questionFn) questionFn = fallbackQuestionFn;
 
     const fake = { format: function () { return iso; }, toString: function () { return iso; } };
     // Маркет: стейт формы принимает ISO-строку. Лавка: DatePicker.format().
